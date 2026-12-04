@@ -1,4 +1,10 @@
-import type { TTSProvider, ProviderConfig, Voice, SynthesisResult, SynthesisOptions } from '@shared/types';
+import type {
+  TTSProvider,
+  ProviderConfig,
+  Voice,
+  SynthesisResult,
+  SynthesisOptions,
+} from '@shared/types';
 import { synthesizeSpeech } from './openai-compatible';
 import { ApiError } from '@shared/api-error';
 import { withTimeoutSignal } from '@shared/abort';
@@ -72,7 +78,15 @@ export const openaiProvider: TTSProvider = {
     options?: SynthesisOptions,
   ): Promise<SynthesisResult> {
     if (usesLegacySpeechEndpoint(config)) {
-      const audioData = await synthesizeSpeech(config.baseUrl!, 'tts-1', text, voice, config, options);
+      const audioData = await synthesizeSpeech(
+        config.baseUrl!,
+        'tts-1',
+        text,
+        voice,
+        config,
+        options,
+        false,
+      );
       return { audioData, format: 'mp3' };
     }
 

@@ -10,14 +10,18 @@ export function buildOpenAICompatibleUrl(baseUrl: string, path: string): string 
   return `${baseWithVersion}${normalizedPath}`;
 }
 
-/** Request complete MP3 audio from an OpenAI-compatible `/audio/speech` endpoint. */
+/**
+ * Request complete MP3 audio from an OpenAI-compatible `/audio/speech` endpoint.
+ * `checkAudioType` rejects responses not labelled as audio before they are saved or played.
+ */
 export async function synthesizeSpeech(
   baseUrl: string,
   model: string,
   text: string,
   voice: Voice,
   config: ProviderConfig,
-  options?: SynthesisOptions,
+  options: SynthesisOptions | undefined,
+  checkAudioType: boolean,
 ): Promise<ArrayBuffer> {
   let response: Response;
   try {
@@ -42,8 +46,13 @@ export async function synthesizeSpeech(
   if (!response.ok) throw await ApiError.fromResponse(response, config.providerId);
 
   const contentType = response.headers.get('content-type') ?? '';
-  if (contentType && !contentType.includes('audio/') && !contentType.includes('application/octet-stream')) {
-    throw new ApiError(`Unexpected response type: ${contentType}`, response.status, config.providerId, false);
+  if (checkAudioType && !contentType.includes('audio/') && !contentType.includes('application/octet-stream')) {
+    throw new ApiError(
+      `Unexpected response type: ${contentType || 'unknown'}`,
+      response.status,
+      config.providerId,
+      false,
+    );
   }
   return response.arrayBuffer();
 }

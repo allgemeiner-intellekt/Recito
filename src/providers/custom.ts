@@ -32,7 +32,7 @@ export const customProvider: TTSProvider = {
       throw new Error('Custom provider requires a baseUrl.');
     }
     const model = (config.extraParams?.model as string) ?? 'tts-1';
-    const audioData = await synthesizeSpeech(config.baseUrl, model, text, voice, config, options);
+    const audioData = await synthesizeSpeech(config.baseUrl, model, text, voice, config, options, true);
     return { audioData, format: 'mp3' };
   },
 };

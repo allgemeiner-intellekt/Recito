@@ -7,7 +7,7 @@ Open-source Chrome extension that reads web pages aloud with word-by-word highli
 - Reads the main content of a page, an email in Gmail, a WeRead chapter, or just the text you select.
 - Highlights the spoken word and sentence, follows along as you read, and lets you click any sentence to jump there.
 - Remembers your place on each page for a week.
-- Fails over to another key for the same provider when one is rate-limited or refused.
+- Fails over to another key for the same provider when one is rate-limited, out of quota or unreachable.
 
 Shortcuts: `Alt+Shift+Space` play/pause, `Alt+Shift+Right`/`Left` skip. Change them at `chrome://extensions/shortcuts`.
 

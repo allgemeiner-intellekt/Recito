@@ -55,7 +55,11 @@ playbackState.onStateChange((state) => {
     if (state.notice)
       noticeTimer = setTimeout(
         () => playbackState.update({ notice: undefined }),
-        state.notice.startsWith('Finished') ? 5000 : 7000,
+        state.notice.startsWith('Resuming')
+          ? 3000
+          : state.notice.startsWith('Finished')
+            ? 5000
+            : 7000,
       );
   }
   if (state.status === 'playing' || state.status === 'loading') {

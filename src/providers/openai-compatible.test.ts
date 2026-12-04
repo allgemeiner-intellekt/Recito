@@ -45,6 +45,13 @@ describe('OpenAI-compatible provider helpers', () => {
     });
   });
 
+  it('rejects audio without a content type', async () => {
+    fetchMock.mockResolvedValue(new Response(null, { status: 200 }));
+    await expect(customProvider.synthesize('Hi.', voice, config)).rejects.toMatchObject({
+      message: 'Unexpected response type: unknown',
+    });
+  });
+
   it('reports an unauthorized key as a non-retryable 401', async () => {
     fetchMock.mockResolvedValue(new Response('{}', { status: 401 }));
     await expect(customProvider.synthesize('Hi.', voice, config)).rejects.toMatchObject({
