@@ -167,7 +167,7 @@ describe('WeRead chapter reading', () => {
     initAutoScroll();
     const scroll = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
     const invalidated = vi.fn();
-    manager = new WereadHighlighter(chapter, { wordEnabled: true, sentenceEnabled: true, autoScroll: true,
+    manager = new WereadHighlighter(chapter, { style: 'marker' as const, wordEnabled: true, sentenceEnabled: true, autoScroll: true,
       wordColor: 'rgba(255,255,0,.3)', sentenceColor: 'rgba(255,255,0,.1)' }, invalidated);
     manager.highlightSentence(0, 2); manager.highlightSentence(0, 2);
     const sentence = document.querySelector<HTMLElement>('.recito-weread-sentence > div')!;
@@ -192,7 +192,7 @@ describe('WeRead chapter reading', () => {
       capture();
       const chapter = await extractWeread();
       const invalidated = vi.fn();
-      manager = new WereadHighlighter(chapter, { wordEnabled: true, sentenceEnabled: true, autoScroll: false,
+      manager = new WereadHighlighter(chapter, { style: 'marker' as const, wordEnabled: true, sentenceEnabled: true, autoScroll: false,
         wordColor: 'yellow', sentenceColor: 'orange' }, invalidated);
       if (change === 'reader removal') chapter.root.closest('.readerChapterContent')!.remove();
       else if (change === 'canvas replacement') chapter.root.querySelector('.wr_canvasContainer')!.replaceWith(document.createElement('div'));

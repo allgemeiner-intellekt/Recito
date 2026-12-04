@@ -15,7 +15,6 @@ vi.mock('@shared/messages', async (importOriginal) => {
 
 vi.mock('@providers/registry', () => ({
   getProvider: vi.fn(),
-  getChunkLimits: vi.fn().mockReturnValue({ minWords: 15, maxWords: 25, splitThreshold: 30 }),
 }));
 
 vi.mock('@shared/storage', () => ({

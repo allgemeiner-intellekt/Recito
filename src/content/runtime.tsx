@@ -5,7 +5,6 @@ import { getSelectedText } from './extraction/selection';
 import {
   canReuseExtraction,
   createExtractionCacheEntry,
-  createExtractionCacheKey,
   type ExtractionCacheEntry,
 } from './extraction/session-cache';
 import { chunkBlocks, chunkText } from '@shared/chunker';
@@ -15,7 +14,7 @@ import { wordCount as countWords } from './extraction/generic';
 import { mountToolbar } from './mount';
 import { useToolbarStore } from './state/store';
 import { getSettings, getProgress } from '@shared/storage';
-import { resolveHighlightSettings } from '@shared/accent-colors';
+import { normalizeSettings, resolveHighlightSettings } from '@shared/settings-model';
 import { PlaybackAnnotations } from './highlighting/playback-annotations';
 import { extractWeread, isWeread, type WereadChapter } from './weread/reader';
 
@@ -77,23 +76,11 @@ let currentExtraction: ExtractionCacheEntry | null = null;
 let annotations: PlaybackAnnotations | null = null;
 window.addEventListener('recito:return', () => annotations?.returnToReading());
 
-// Mount the floating toolbar into the page
-
-// Listen for settings changes to update highlight colors in real-time
+// Apply highlight setting changes to the running session.
 chrome.storage.onChanged.addListener((changes, areaName) => {
-  if (areaName !== 'local' || !changes['ir-settings']) return;
-  try {
-    const newSettings = changes['ir-settings'].newValue;
-    if (newSettings?.highlight && annotations) {
-      const resolved = {
-        ...resolveHighlightSettings(newSettings.highlight, newSettings.themeColor ?? null),
-        style: newSettings.highlightStyle,
-      };
-      annotations.updateColors(resolved);
-    }
-  } catch (err) {
-    console.error('[content] Failed to update highlight settings:', err);
-  }
+  const value = changes['ir-settings']?.newValue;
+  if (areaName !== 'local' || !value || !annotations) return;
+  annotations.updateColors(resolveHighlightSettings(normalizeSettings(value)));
 });
 
 export async function handleMessage(message: ExtensionMessage): Promise<unknown> {
@@ -110,13 +97,8 @@ export async function handleMessage(message: ExtensionMessage): Promise<unknown>
       const fromSelection = Boolean(!isWeread() && selection && message.fromSelection !== false);
       selectionScope = fromSelection;
       const readingSettings = await getSettings();
-      const extractionKey = createExtractionCacheKey({
-        url: window.location.href,
-        fromSelection,
-        selectionText: selection?.text ?? null,
-        chunkConfig: message.chunkConfig,
-        skipReferences: readingSettings.playback.skipReferences,
-      });
+      // Only whole-page extractions are reused (selections keep no text map).
+      const extractionKey = `${window.location.href}|${readingSettings.playback.skipReferences}`;
 
       if (
         message.startOffset === undefined &&
@@ -165,7 +147,7 @@ export async function handleMessage(message: ExtensionMessage): Promise<unknown>
         const text = readingSettings.playback.skipReferences
           ? chapter.text.split(/(?:\n|^)(?:References|Bibliography|Footnotes)\s*(?:\n|$)/i)[0]
           : chapter.text;
-        currentChunks = chunkText(text, message.chunkConfig);
+        currentChunks = chunkText(text);
         currentTextMap = null;
         currentInclude = null;
         currentExtraction = createExtractionCacheEntry({
@@ -206,7 +188,7 @@ export async function handleMessage(message: ExtensionMessage): Promise<unknown>
         }
         currentSpokenText = spokenText(blocks);
         wordCount = countWords(currentSpokenText);
-        currentChunks = chunkBlocks(blocks, message.chunkConfig);
+        currentChunks = chunkBlocks(blocks);
         currentTextMap = textMap;
         currentInclude = include;
         currentExtraction = createExtractionCacheEntry({
@@ -318,11 +300,7 @@ async function initializePlaybackAnnotations(
   source: Element | WereadChapter,
   textMap?: TextMapResult,
 ): Promise<void> {
-  const settings = await getSettings();
-  const resolvedHighlight = {
-    ...resolveHighlightSettings(settings.highlight, settings.themeColor),
-    style: settings.highlightStyle,
-  };
+  const resolvedHighlight = resolveHighlightSettings(await getSettings());
   destroyPlaybackAnnotations();
   annotations = new PlaybackAnnotations(source, currentChunks, resolvedHighlight, {
     isActive: () => {

@@ -97,7 +97,6 @@ export type ExtensionMessage =
       type: typeof MSG.EXTRACT_CONTENT;
       fromSelection?: boolean;
       startOffset?: number;
-      chunkConfig?: { minWords: number; maxWords: number; splitThreshold: number };
     }
   | { type: typeof MSG.GET_CHUNK; index: number }
   | { type: typeof MSG.GET_PAGE_INFO; ping?: boolean }

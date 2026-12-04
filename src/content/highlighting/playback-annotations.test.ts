@@ -6,6 +6,7 @@ import { assembleChapter } from '../weread/model';
 import { PlaybackAnnotations } from './playback-annotations';
 
 const settings: ResolvedHighlightSettings = {
+  style: 'marker',
   wordEnabled: true,
   sentenceEnabled: true,
   autoScroll: false,

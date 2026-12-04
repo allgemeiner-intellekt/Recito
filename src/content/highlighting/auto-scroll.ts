@@ -55,14 +55,6 @@ export function scrollToHighlightRect(rect: Pick<DOMRect, 'top' | 'bottom' | 'he
 }
 
 /**
- * Smooth-scroll to center a given element in the viewport.
- */
-export function scrollToElement(element: Element): void {
-  if (!enabled || paused) return;
-  element.scrollIntoView({ behavior: 'smooth', block: 'center' });
-}
-
-/**
  * Remove event listeners and reset state.
  */
 export function destroyAutoScroll(): void {

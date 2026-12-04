@@ -80,16 +80,6 @@ export async function getActiveProvider(): Promise<ProviderConfig | null> {
 }
 
 /**
- * Get all provider configs in the active group.
- */
-export async function getActiveGroupConfigs(): Promise<ProviderConfig[]> {
-  const settings = await getSettings();
-  if (!settings.activeProviderGroup) return [];
-  const providers = await getProviders();
-  return providers.filter((p) => isSupportedProvider(p.providerId) && getProviderGroupKey(p) === settings.activeProviderGroup);
-}
-
-/**
  * Set the active provider group.
  * @param groupKey — group key from getProviderGroupKey(), e.g. "mimo", "openai", "custom:https://..."
  */

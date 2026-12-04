@@ -132,7 +132,7 @@ export class PlaybackAnnotations {
 }
 
 /** Map a [start, end) span of `chunk.text` to global DOM text offsets. */
-export function domSpan(chunk: TextChunk, start: number, end: number): [number, number] {
+function domSpan(chunk: TextChunk, start: number, end: number): [number, number] {
   const offsets = chunk.domOffsets;
   if (!offsets || offsets.length === 0) return [chunk.startOffset + start, chunk.startOffset + end];
   const last = offsets.length - 1;

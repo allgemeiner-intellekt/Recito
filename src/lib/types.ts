@@ -162,17 +162,9 @@ export type ThemeMode = 'system' | 'light' | 'dark';
 
 // === Settings Types ===
 
-export interface HighlightSettings {
-  wordColor: string | null;
-  sentenceColor: string | null;
-  wordEnabled: boolean;
-  sentenceEnabled: boolean;
-  autoScroll: boolean;
-}
-
-/** Resolved highlight settings — colors are always concrete strings, never null. */
+/** Highlight settings as the page applies them. */
 export interface ResolvedHighlightSettings {
-  style?: HighlightStyle;
+  style: HighlightStyle;
   wordColor: string;
   sentenceColor: string;
   wordEnabled: boolean;
@@ -183,8 +175,6 @@ export interface ResolvedHighlightSettings {
 export interface PlaybackSettings {
   defaultSpeed: number;
   defaultVolume: number;
-  bufferSize: number;
-  autoScrollEnabled: boolean;
   skipReferences: boolean;
 }
 
@@ -194,10 +184,7 @@ export interface AppSettings {
   activeProviderGroup: string | null;
   activeVoiceId: string | null;
   playback: PlaybackSettings;
-  highlight: HighlightSettings;
   theme: ThemeMode;
-  /** Compatibility projection for older surfaces. */
-  themeColor: string | null;
   ink: InkColor;
   highlightStyle: HighlightStyle;
   followAlong: boolean;

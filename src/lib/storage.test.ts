@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  deleteProvider, getActiveGroupConfigs, getActiveProvider, getProviders,
+  deleteProvider, getActiveProvider, getProviders,
   getSettings, saveProvider, setActiveProviderGroup,
 } from './storage';
 import { DEFAULT_SETTINGS } from './constants';
@@ -33,7 +33,6 @@ describe('retired provider configurations', () => {
     data['ir-settings'] = { ...DEFAULT_SETTINGS, activeProviderGroup: providerId, activeVoiceId: 'old-voice' };
     expect(await getSettings()).toMatchObject({ activeProviderGroup: null, activeVoiceId: null });
     expect(await getActiveProvider()).toBeNull();
-    expect(await getActiveGroupConfigs()).toEqual([]);
     expect(await getProviders()).toEqual([...retired, mimo]);
     expect(data['ir-settings']).toMatchObject({ activeProviderGroup: null, activeVoiceId: null });
   });
@@ -55,7 +54,6 @@ describe('retired provider configurations', () => {
     for (const [group, config] of [['mimo', mimo], ['custom:https://example.com/v1', custom]] as const) {
       await setActiveProviderGroup(group, 'voice');
       expect(await getActiveProvider()).toEqual(config);
-      expect(await getActiveGroupConfigs()).toEqual([config]);
     }
   });
 
@@ -131,9 +129,10 @@ describe('redesign settings migration', () => {
     expect(await getSettings()).toMatchObject({
       ink: 'blue', highlightStyle: 'sentence', followAlong: false,
       playerPosition: 'rail-left', playerOffset: 160, tuckWhilePlaying: true, iconClick: 'popup',
-      highlight: { wordColor: null, sentenceColor: null, autoScroll: false },
-      playback: { defaultSpeed: 1.5, defaultVolume: 1, autoScrollEnabled: false },
+      playback: { defaultSpeed: 1.5, defaultVolume: 1, skipReferences: false },
     });
+    expect(data['ir-settings']).not.toHaveProperty('themeColor');
+    expect(data['ir-settings']).not.toHaveProperty('highlight');
     const writes = vi.mocked(chrome.storage.local.set).mock.calls.length;
     await getSettings();
     expect(vi.mocked(chrome.storage.local.set).mock.calls.length).toBe(writes);
@@ -158,7 +157,8 @@ describe('redesign settings migration', () => {
 
   it('honours either legacy scroll flag being off', async () => {
     const { normalizeSettings } = await import('./settings-model');
-    expect(normalizeSettings({ highlight: { ...DEFAULT_SETTINGS.highlight, autoScroll: false } }).followAlong).toBe(false);
-    expect(normalizeSettings({ playback: { ...DEFAULT_SETTINGS.playback, autoScrollEnabled: false } }).followAlong).toBe(false);
+    expect(normalizeSettings({ highlight: { autoScroll: false } }).followAlong).toBe(false);
+    expect(normalizeSettings({ playback: { autoScrollEnabled: false } }).followAlong).toBe(false);
+    expect(normalizeSettings({}).followAlong).toBe(true);
   });
 });

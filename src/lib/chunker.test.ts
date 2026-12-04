@@ -4,11 +4,7 @@ import { chunkBlocks, chunkText } from './chunker';
 describe('chunkText', () => {
   it('keeps short sentences as independent playback segments', () => {
     expect(
-      chunkText('Hi there. Ok. This is the third sentence.', {
-        minWords: 30,
-        maxWords: 50,
-        splitThreshold: 80,
-      }).map((chunk) => chunk.text),
+      chunkText('Hi there. Ok. This is the third sentence.').map((chunk) => chunk.text),
     ).toEqual([
       'Hi there.',
       'Ok.',
@@ -19,11 +15,7 @@ describe('chunkText', () => {
   it('splits very long sentences at clause boundaries', () => {
     const chunks = chunkText(
       'This sentence is intentionally very long, with several comma-separated parts, so that it crosses the split threshold, and it should become multiple playback segments.',
-      {
-        minWords: 15,
-        maxWords: 8,
-        splitThreshold: 10,
-      },
+      { maxWords: 8, splitThreshold: 10 },
     ).map((chunk) => chunk.text);
 
     expect(chunks).toEqual([
@@ -51,7 +43,7 @@ describe('chunkBlocks', () => {
   it('keeps DOM offsets aligned through clause splitting', () => {
     const text =
       'This sentence is intentionally very long, with several comma-separated parts, so that it crosses the split threshold.';
-    const chunks = chunkBlocks([block(text)], { minWords: 15, maxWords: 8, splitThreshold: 10 });
+    const chunks = chunkBlocks([block(text)], { maxWords: 8, splitThreshold: 10 });
     expect(chunks.length).toBeGreaterThan(1);
     for (const chunk of chunks) {
       const at = text.indexOf(chunk.text);

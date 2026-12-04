@@ -11,7 +11,6 @@ import {
   getProgress,
   clearProgress,
 } from '@shared/storage';
-import { getChunkLimits } from '@providers/registry';
 import { playbackState } from './playback-state';
 import { ensureOffscreenDocument } from './offscreen-manager';
 import { startWordTimingRelay, stopWordTimingRelay, onPlaybackProgress } from './word-timing';
@@ -249,11 +248,9 @@ export async function startPlayback(
     chunkWordCounts?: number[];
   };
   try {
-    const chunkConfig = currentSession ? getChunkLimits(currentSession.providerId) : undefined;
     extractResult = await sendTabMessage(tabId, {
       type: MSG.EXTRACT_CONTENT,
       fromSelection,
-      chunkConfig,
       startOffset,
     });
   } catch (err) {
