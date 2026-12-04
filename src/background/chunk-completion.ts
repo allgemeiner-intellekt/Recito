@@ -14,10 +14,7 @@ export function waitForChunkComplete(chunkIndex: number, signal?: AbortSignal): 
       resolve();
     };
     const listener = (message: ExtensionMessage) => {
-      if (
-        (message.type === MSG.CHUNK_COMPLETE || message.type === MSG.PLAYBACK_ERROR) &&
-        message.chunkIndex === chunkIndex
-      ) finish();
+      if (message.type === MSG.CHUNK_COMPLETE && message.chunkIndex === chunkIndex) finish();
     };
 
     chrome.runtime.onMessage.addListener(listener);

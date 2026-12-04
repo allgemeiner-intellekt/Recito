@@ -19,7 +19,7 @@ export interface Voice {
 
 export interface SynthesisResult {
   audioData: ArrayBuffer;
-  format: string; // 'mp3', 'opus', 'wav', etc.
+  format: 'mp3' | 'wav';
   wordTimings?: WordTiming[];
 }
 
@@ -33,14 +33,12 @@ export interface TTSProvider {
     config: ProviderConfig,
     options?: SynthesisOptions,
   ): Promise<SynthesisResult>;
-  validateKey(config: ProviderConfig): Promise<boolean>;
   /** Map a saved voice ID that the provider no longer offers to its replacement. */
   resolveVoiceId?(voiceId: string, config: ProviderConfig): string;
 }
 
 export interface SynthesisOptions {
   speed?: number;
-  format?: string;
   signal?: AbortSignal;
 }
 

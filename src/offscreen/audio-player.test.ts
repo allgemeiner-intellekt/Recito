@@ -59,19 +59,19 @@ describe('AudioPlayer', () => {
 
   it('applies volume set before the audio context exists', async () => {
     player.setVolume(0.4);
-    await player.play(data, 0, 'mp3');
+    await player.play(data, 0);
     expect(ctx.gain.gain.value).toBe(0.4);
   });
 
   it('promotes consecutive queued chunks and completes every chunk once', async () => {
-    await player.play(data, 0, 'mp3');
-    await player.scheduleNext(data, 1, 'mp3');
+    await player.play(data, 0);
+    await player.scheduleNext(data, 1);
     expect(ctx.sources[1].start).toHaveBeenCalledWith(10);
     // Completion handlers can arrive slightly after the audio-clock boundary.
     ctx.currentTime = 10.1;
     ctx.sources[0].end();
     expect(player.getCurrentTime()).toBeCloseTo(0.1);
-    await player.scheduleNext(data, 2, 'mp3');
+    await player.scheduleNext(data, 2);
     expect(ctx.sources[2].start).toHaveBeenCalledWith(20);
     ctx.currentTime = 20;
     ctx.sources[1].end();
@@ -87,8 +87,8 @@ describe('AudioPlayer', () => {
   });
 
   it('preserves position and reschedules queued playback after speed changes', async () => {
-    await player.play(data, 0, 'mp3');
-    await player.scheduleNext(data, 1, 'mp3');
+    await player.play(data, 0);
+    await player.scheduleNext(data, 1);
     ctx.currentTime = 2;
     player.setSpeed(2);
     expect(player.getCurrentTime()).toBe(2);
@@ -101,8 +101,8 @@ describe('AudioPlayer', () => {
   });
 
   it('reschedules queued playback at the correct boundary after pausing', async () => {
-    await player.play(data, 0, 'mp3');
-    await player.scheduleNext(data, 1, 'mp3');
+    await player.play(data, 0);
+    await player.scheduleNext(data, 1);
     ctx.currentTime = 3;
     player.pause();
     ctx.currentTime = 20;
@@ -115,7 +115,7 @@ describe('AudioPlayer', () => {
   });
 
   it('keeps a chunk decoded during a pause queued until resume', async () => {
-    await player.play(data, 0, 'mp3');
+    await player.play(data, 0);
     let finishDecode!: (value: AudioBuffer) => void;
     ctx.decodeAudioData.mockImplementationOnce(
       () =>
@@ -123,7 +123,7 @@ describe('AudioPlayer', () => {
           finishDecode = resolve;
         }),
     );
-    const scheduled = player.scheduleNext(data, 1, 'mp3');
+    const scheduled = player.scheduleNext(data, 1);
     ctx.currentTime = 3;
     player.pause();
     finishDecode(buffer());
@@ -135,7 +135,7 @@ describe('AudioPlayer', () => {
   });
 
   it('starts a queued chunk if decoding finishes after the current chunk ends', async () => {
-    await player.play(data, 0, 'mp3');
+    await player.play(data, 0);
     let finishDecode!: (value: AudioBuffer) => void;
     ctx.decodeAudioData.mockImplementationOnce(
       () =>
@@ -143,7 +143,7 @@ describe('AudioPlayer', () => {
           finishDecode = resolve;
         }),
     );
-    const scheduled = player.scheduleNext(data, 1, 'mp3');
+    const scheduled = player.scheduleNext(data, 1);
     ctx.currentTime = 10;
     ctx.sources[0].end();
     finishDecode(buffer(4));
@@ -157,7 +157,7 @@ describe('AudioPlayer', () => {
   it.each(['play', 'scheduleNext'] as const)(
     'discards pending %s decoding after stop',
     async (operation) => {
-      if (operation === 'scheduleNext') await player.play(data, 0, 'mp3');
+      if (operation === 'scheduleNext') await player.play(data, 0);
       let finishDecode!: (value: AudioBuffer) => void;
       ctx.decodeAudioData.mockImplementationOnce(
         () =>
@@ -165,7 +165,7 @@ describe('AudioPlayer', () => {
             finishDecode = resolve;
           }),
       );
-      const pending = player[operation](data, 1, 'mp3');
+      const pending = player[operation](data, 1);
       player.stop();
       finishDecode(buffer());
       await pending;
@@ -176,7 +176,7 @@ describe('AudioPlayer', () => {
   );
 
   it('discards an older queued decode when a newer chunk replaces it', async () => {
-    await player.play(data, 0, 'mp3');
+    await player.play(data, 0);
     let finishDecode!: (value: AudioBuffer) => void;
     ctx.decodeAudioData.mockImplementationOnce(
       () =>
@@ -184,8 +184,8 @@ describe('AudioPlayer', () => {
           finishDecode = resolve;
         }),
     );
-    const stale = player.scheduleNext(data, 1, 'mp3');
-    await player.scheduleNext(data, 2, 'mp3');
+    const stale = player.scheduleNext(data, 1);
+    await player.scheduleNext(data, 2);
     finishDecode(buffer(99));
     await stale;
     expect(ctx.sources).toHaveLength(2);
@@ -202,8 +202,8 @@ describe('AudioPlayer', () => {
           finish = resolve;
         }),
     );
-    const first = player.play(data, 0, 'mp3');
-    const next = player.scheduleNext(data, 1, 'mp3');
+    const first = player.play(data, 0);
+    const next = player.scheduleNext(data, 1);
     finish(buffer(10));
     await first;
     await next;

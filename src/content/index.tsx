@@ -10,13 +10,7 @@ const accepted = new Set<string>([
   MSG.PLAYBACK_PROGRESS,
   MSG.CHUNK_COMPLETE,
   MSG.WORD_TIMING,
-  MSG.PLAYBACK_ERROR,
-  MSG.START_READING,
   MSG.STOP,
-  MSG.FAILOVER_NOTICE,
-  MSG.RESUME_FROM_PROGRESS,
-  MSG.SHOW_TOOLBAR,
-  MSG.RETURN_TO_READING,
 ]);
 let runtime: Promise<typeof import('./runtime')> | undefined;
 chrome.runtime.onMessage.addListener((message: ExtensionMessage, _sender, respond) => {

@@ -88,14 +88,6 @@ vi.mock('./word-timing', () => ({
   onPlaybackProgress: vi.fn(),
 }));
 
-vi.mock('./latency-metrics', () => ({
-  PlaybackLatencyTracker: vi.fn().mockImplementation(() => ({
-    mark: vi.fn(),
-    completeOnAudioProgress: vi.fn().mockReturnValue(null),
-    cancel: vi.fn(),
-  })),
-}));
-
 vi.mock('./playback-cache', () => ({
   evictAudioCache: vi.fn(),
 }));
@@ -157,6 +149,11 @@ const mockGetActiveProvider = getActiveProvider as ReturnType<typeof vi.fn>;
 const mockGetSettings = getSettings as ReturnType<typeof vi.fn>;
 const mockGetProvider = getProvider as ReturnType<typeof vi.fn>;
 const mockSendTabMessage = sendTabMessage as ReturnType<typeof vi.fn>;
+
+// Queued one-off responses must not leak into the next test.
+beforeEach(() => {
+  mockSendTabMessage.mockReset().mockResolvedValue(undefined);
+});
 
 describe('orchestrator', () => {
   beforeEach(() => {
@@ -358,14 +355,14 @@ describe('orchestrator', () => {
           ]),
           synthesize,
         });
+        const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
         await startPlayback(1);
-        expect(mockSendTabMessage).toHaveBeenCalledWith(
-          1,
-          expect.objectContaining({
-            type: MSG.PLAYBACK_ERROR,
-            error: expect.stringContaining('Settings > Voices'),
-          }),
+        expect(playbackState.getState().status).toBe('error');
+        expect(consoleError).toHaveBeenCalledWith(
+          'Session init failed:',
+          expect.objectContaining({ message: expect.stringContaining('Settings > Voices') }),
         );
+        consoleError.mockRestore();
         expect(mockSendTabMessage).not.toHaveBeenCalledWith(
           1,
           expect.objectContaining({ type: MSG.EXTRACT_CONTENT }),
@@ -402,10 +399,7 @@ describe('orchestrator', () => {
         });
         await startPlayback(1);
         expect(listVoices).toHaveBeenCalledTimes(2);
-        expect(mockSendTabMessage).not.toHaveBeenCalledWith(
-          1,
-          expect.objectContaining({ type: MSG.PLAYBACK_ERROR }),
-        );
+        expect(playbackState.getState().error?.kind).toBe('extraction');
       },
     );
 

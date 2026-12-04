@@ -51,18 +51,6 @@ describe('MiMo model and voice compatibility', () => {
 });
 
 describe('MiMo request safeguards', () => {
-  it('validates a historical configuration using v2.5', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(new Response('{}'));
-    vi.stubGlobal('fetch', fetchMock);
-    expect(
-      await mimoProvider.validateKey({ ...config, extraParams: { model: 'mimo-v2-tts' } }),
-    ).toBe(true);
-    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({
-      model: 'mimo-v2.5-tts',
-      audio: { voice: 'mimo_default' },
-    });
-  });
-
   it.each(['default_zh', 'default_en', 'missing'])(
     'rejects historical/unlisted voice %s before requesting audio',
     async (id) => {

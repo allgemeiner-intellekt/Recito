@@ -1,4 +1,6 @@
+import type { ProviderConfig, SynthesisOptions, Voice } from '@shared/types';
 import { ApiError } from '@shared/api-error';
+import { withTimeoutSignal } from '@shared/abort';
 
 export function buildOpenAICompatibleUrl(baseUrl: string, path: string): string {
   const trimmedBaseUrl = baseUrl.trim().replace(/\/+$/, '');
@@ -8,61 +10,40 @@ export function buildOpenAICompatibleUrl(baseUrl: string, path: string): string 
   return `${baseWithVersion}${normalizedPath}`;
 }
 
-/**
- * Assert that a TTS response has an audio content-type.
- * Throws ApiError if the content-type is not audio/* or application/octet-stream.
- */
-export function assertAudioContentType(response: Response, providerId: string): void {
-  const contentType = response.headers.get('content-type') ?? '';
-  if (!contentType.includes('audio/') && !contentType.includes('application/octet-stream')) {
-    throw new ApiError(
-      `Unexpected response type: ${contentType || 'unknown'}`,
-      response.status,
-      providerId,
-      false,
-    );
-  }
-}
-
-export async function validateOpenAICompatibleKey(
+/** Request complete MP3 audio from an OpenAI-compatible `/audio/speech` endpoint. */
+export async function synthesizeSpeech(
   baseUrl: string,
-  headers: HeadersInit,
-): Promise<boolean> {
-  return validateOpenAICompatibleSpeech(baseUrl, headers, {
-    model: 'tts-1',
-    input: '.',
-    voice: 'alloy',
-    response_format: 'mp3',
-  });
-}
-
-export async function validateOpenAICompatibleSpeech(
-  baseUrl: string,
-  headers: HeadersInit,
-  body: Record<string, unknown>,
-): Promise<boolean> {
+  model: string,
+  text: string,
+  voice: Voice,
+  config: ProviderConfig,
+  options?: SynthesisOptions,
+): Promise<ArrayBuffer> {
+  let response: Response;
   try {
-    const response = await fetch(buildOpenAICompatibleUrl(baseUrl, '/audio/speech'), {
+    response = await fetch(buildOpenAICompatibleUrl(baseUrl, '/audio/speech'), {
+      signal: withTimeoutSignal(options?.signal, 30_000),
       method: 'POST',
       headers: {
-        ...headers,
+        'Authorization': `Bearer ${config.apiKey}`,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify(body),
+      body: JSON.stringify({
+        model,
+        input: text,
+        voice: voice.id,
+        response_format: 'mp3',
+        speed: options?.speed ?? 1.0,
+      }),
     });
-
-    if (!response.ok) {
-      return false;
-    }
-
-    const contentType = response.headers.get('content-type')?.toLowerCase() ?? '';
-    if (contentType && !contentType.startsWith('audio/') && !contentType.startsWith('application/octet-stream')) {
-      return false;
-    }
-
-    const audioData = await response.arrayBuffer().catch(() => null);
-    return audioData instanceof ArrayBuffer && audioData.byteLength > 0;
-  } catch {
-    return false;
+  } catch (err) {
+    throw ApiError.fromNetworkError(err, config.providerId);
   }
+  if (!response.ok) throw await ApiError.fromResponse(response, config.providerId);
+
+  const contentType = response.headers.get('content-type') ?? '';
+  if (contentType && !contentType.includes('audio/') && !contentType.includes('application/octet-stream')) {
+    throw new ApiError(`Unexpected response type: ${contentType}`, response.status, config.providerId, false);
+  }
+  return response.arrayBuffer();
 }

@@ -35,7 +35,7 @@ export class AudioPlayer {
     return this.ctx;
   }
 
-  async play(audioData: ArrayBuffer, chunkIndex: number, _format: string): Promise<void> {
+  async play(audioData: ArrayBuffer, chunkIndex: number): Promise<void> {
     const promise = this.decodeAndPlay(audioData, chunkIndex);
     const pending = { version: this.playbackVersion, promise };
     this.pendingPlay = pending;
@@ -61,7 +61,7 @@ export class AudioPlayer {
   }
 
   /** Start the next chunk at the current chunk's audio-clock boundary. */
-  async scheduleNext(audioData: ArrayBuffer, chunkIndex: number, format: string): Promise<void> {
+  async scheduleNext(audioData: ArrayBuffer, chunkIndex: number): Promise<void> {
     // Prefetch can arrive while the first chunk is resuming its AudioContext or
     // decoding. It must queue behind that chunk rather than replace its play().
     const pending = this.pendingPlay;
@@ -71,7 +71,7 @@ export class AudioPlayer {
       if (pending.version !== this.playbackVersion) return;
     }
     if (!this.currentBuffer) {
-      await this.play(audioData, chunkIndex, format);
+      await this.play(audioData, chunkIndex);
       return;
     }
 

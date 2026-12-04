@@ -1,10 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { customProvider } from './custom';
-import {
-  buildOpenAICompatibleUrl,
-  validateOpenAICompatibleKey,
-  validateOpenAICompatibleSpeech,
-} from './openai-compatible';
+import { buildOpenAICompatibleUrl } from './openai-compatible';
+
+const config = {
+  id: 'custom-1',
+  providerId: 'custom',
+  name: 'Custom',
+  apiKey: 'test-key',
+  baseUrl: 'https://api.example.com/v1',
+};
+const voice = { id: 'alloy', name: 'Alloy' };
 
 describe('OpenAI-compatible provider helpers', () => {
   const fetchMock = vi.fn();
@@ -30,92 +35,56 @@ describe('OpenAI-compatible provider helpers', () => {
     );
   });
 
-  it('rejects non-audio 200 responses during speech validation', async () => {
+  it('rejects non-audio 200 responses', async () => {
     fetchMock.mockResolvedValue(
-      new Response('<html>ok</html>', {
-        status: 200,
-        headers: { 'Content-Type': 'text/html' },
-      }),
+      new Response('<html>ok</html>', { status: 200, headers: { 'Content-Type': 'text/html' } }),
     );
-
-    await expect(
-      validateOpenAICompatibleSpeech(
-        'https://api.example.com/v1',
-        {
-          Authorization: 'Bearer test-key',
-        },
-        {
-          model: 'tts-1',
-          input: '.',
-          voice: 'alloy',
-          response_format: 'mp3',
-        },
-      ),
-    ).resolves.toBe(false);
+    await expect(customProvider.synthesize('Hi.', voice, config)).rejects.toMatchObject({
+      message: 'Unexpected response type: text/html',
+      retryable: false,
+    });
   });
 
-  it('rejects unauthorized speech responses', async () => {
-    fetchMock.mockResolvedValue(
-      new Response(JSON.stringify({ error: { message: 'Unauthorized' } }), {
-        status: 401,
-        headers: { 'Content-Type': 'application/json' },
-      }),
-    );
-
-    await expect(
-      validateOpenAICompatibleKey('https://api.example.com/v1', {
-        Authorization: 'Bearer test-key',
-      }),
-    ).resolves.toBe(false);
+  it('reports an unauthorized key as a non-retryable 401', async () => {
+    fetchMock.mockResolvedValue(new Response('{}', { status: 401 }));
+    await expect(customProvider.synthesize('Hi.', voice, config)).rejects.toMatchObject({
+      status: 401,
+      retryable: false,
+      message: expect.stringContaining('Invalid API key'),
+    });
   });
 
-  it('validates a custom provider without duplicating /v1', async () => {
-    fetchMock.mockResolvedValueOnce(
-      new Response(JSON.stringify({ voices: [] }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      }),
+  it('honours Retry-After on rate limits', async () => {
+    fetchMock.mockResolvedValue(
+      new Response('{}', { status: 429, headers: { 'Retry-After': '12' } }),
     );
-    fetchMock.mockResolvedValueOnce(
+    await expect(customProvider.synthesize('Hi.', voice, config)).rejects.toMatchObject({
+      status: 429,
+      retryable: true,
+      retryAfterMs: 12_000,
+    });
+  });
+
+  it('synthesizes with the configured model without duplicating /v1', async () => {
+    fetchMock.mockResolvedValue(
       new Response(new Uint8Array([1, 2, 3]), {
         status: 200,
         headers: { 'Content-Type': 'audio/mpeg' },
       }),
     );
+    const result = await customProvider.synthesize('Hi.', voice, {
+      ...config,
+      extraParams: { model: 'speech-x' },
+    });
 
-    await expect(
-      customProvider.validateKey({
-        id: 'custom-1',
-        providerId: 'custom',
-        name: 'Custom',
-        apiKey: 'test-key',
-        baseUrl: 'https://api.example.com/v1',
-      }),
-    ).resolves.toBe(true);
-
-    expect(fetchMock).toHaveBeenNthCalledWith(
-      1,
-      'https://api.example.com/v1/audio/voices',
-      {
-        headers: { Authorization: 'Bearer test-key' },
-      },
-    );
-    expect(fetchMock).toHaveBeenNthCalledWith(
-      2,
-      'https://api.example.com/v1/audio/speech',
-      {
-        method: 'POST',
-        headers: {
-          Authorization: 'Bearer test-key',
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          model: 'tts-1',
-          input: 'test',
-          voice: 'alloy',
-          response_format: 'mp3',
-        }),
-      },
-    );
+    expect(result.audioData.byteLength).toBe(3);
+    expect(fetchMock.mock.calls[0][0]).toBe('https://api.example.com/v1/audio/speech');
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+      model: 'speech-x',
+      input: 'Hi.',
+      voice: 'alloy',
+      response_format: 'mp3',
+      speed: 1,
+    });
   });
 });

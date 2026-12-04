@@ -187,13 +187,6 @@ describe('OpenAI Realtime synthesis', () => {
     });
     await expect(result).rejects.toMatchObject({ status: 429, retryable: true });
   });
-
-  it('validates a key by minting a client secret', async () => {
-    const fetchMock = mockMint();
-    expect(await openaiProvider.validateKey(config)).toBe(true);
-    expect(fetchMock.mock.calls[0][0]).toBe('https://api.openai.com/v1/realtime/client_secrets');
-    expect(FakeWebSocket.instances).toHaveLength(0);
-  });
 });
 
 describe('OpenAI legacy speech endpoint', () => {

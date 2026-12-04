@@ -1,4 +1,4 @@
-import { MSG, sendTabMessage, type ExtensionMessage } from '@shared/messages';
+import { MSG, sendTabMessage } from '@shared/messages';
 import type { TextChunk, PlaybackError, ProviderConfig } from '@shared/types';
 import { getProvider } from '@providers/registry';
 import {
@@ -17,8 +17,8 @@ import { ensureOffscreenDocument } from './offscreen-manager';
 import { startWordTimingRelay, stopWordTimingRelay, onPlaybackProgress } from './word-timing';
 import { LOOKAHEAD_BUFFER_SIZE, PROVIDER_SPEED_RANGES } from '@shared/constants';
 import { ApiError } from '@shared/api-error';
+import { bytesToBase64 } from '@shared/base64';
 import { getCachedVoices, setCachedVoices } from '@providers/voice-cache';
-import { PlaybackLatencyTracker } from './latency-metrics';
 import { evictAudioCache } from './playback-cache';
 import { waitForChunkComplete } from './chunk-completion';
 import { markFailed, clearHealth, getNextCandidate, type PlaybackSession } from './failover';
@@ -26,7 +26,6 @@ import { markFailed, clearHealth, getNextCandidate, type PlaybackSession } from 
 interface SynthesizedChunk {
   chunkIndex: number;
   audioBase64: string;
-  format: string;
   wordTimings?: Array<{ word: string; startTime: number; endTime: number }>;
   synthesizedSpeed: number;
 }
@@ -46,7 +45,6 @@ const MAX_CACHE_SIZE = 6;
 const MAX_CACHE_BASE64_CHARS = 24 * 1024 * 1024;
 let abortController: AbortController | null = null;
 let offscreenPrimedChunkIndex: number | null = null;
-const latencyTracker = new PlaybackLatencyTracker();
 
 // Session binding — locks provider + voice for the duration of a playback session
 let currentSession: PlaybackSession | null = null;
@@ -64,22 +62,8 @@ let currentChunkSynthesizedSpeed = 1.0;
 
 const MAX_FAILOVER_ATTEMPTS = 3;
 
-export function setActiveTab(tabId: number): void {
-  activeTabId = tabId;
-}
-
 export function getActiveTab(): number | null {
   return activeTabId;
-}
-
-// Convert ArrayBuffer to base64 string for Chrome message passing
-function arrayBufferToBase64(buffer: ArrayBuffer): string {
-  const bytes = new Uint8Array(buffer);
-  let binary = '';
-  for (let i = 0; i < bytes.byteLength; i++) {
-    binary += String.fromCharCode(bytes[i]);
-  }
-  return btoa(binary);
 }
 
 // Send a message to the offscreen document (uses OFFSCREEN_ prefix to avoid routing loops)
@@ -222,7 +206,6 @@ export async function startPlayback(
   const request = ++startRequest;
   activeTabId = tabId;
   abortController = new AbortController();
-  latencyTracker.mark('first-start', null);
 
   playbackState.update({ status: 'loading', error: undefined, tabId });
 
@@ -240,16 +223,8 @@ export async function startPlayback(
     await initSession(request);
   } catch (err) {
     if (request !== startRequest) return;
+    console.error('Session init failed:', err);
     failPlayback(err, (await getActiveProvider()) ? 'provider' : 'no-provider');
-    const errorMsg = err instanceof Error ? err.message : String(err);
-    console.error('Session init failed:', errorMsg);
-    if (activeTabId) {
-      sendTabMessage(activeTabId, {
-        type: MSG.PLAYBACK_ERROR,
-        error: errorMsg,
-        chunkIndex: 0,
-      }).catch(() => {});
-    }
     return;
   }
 
@@ -280,7 +255,7 @@ export async function startPlayback(
       fromSelection,
       chunkConfig,
       startOffset,
-    } as ExtensionMessage);
+    });
   } catch (err) {
     failPlayback(err, 'extraction');
     return;
@@ -303,17 +278,13 @@ export async function startPlayback(
   if (extractResult.scope?.kind === 'selection') currentPageUrl = undefined;
   if (
     currentPageUrl &&
-    extractResult.scope?.kind !== 'selection' &&
     startChunk === undefined &&
     startOffset === undefined
   ) {
     const saved = await getProgress(currentPageUrl);
     if (saved && saved.chunkIndex > 0 && saved.chunkIndex < extractResult.totalChunks) {
       startIndex = saved.chunkIndex;
-      sendTabMessage(tabId, {
-        type: MSG.RESUME_FROM_PROGRESS,
-        chunkIndex: startIndex,
-      } as ExtensionMessage).catch(() => {});
+      playbackState.update({ notice: 'Resuming from where you left off.' });
     }
   }
 
@@ -369,7 +340,6 @@ export function stopPlayback(preserveProgress = false): void {
   prefetchCache.clear();
   inFlightSyntheses.clear();
   offscreenPrimedChunkIndex = null;
-  latencyTracker.cancel();
   // Clear saved progress on explicit stop — user is done with this article
   if (currentPageUrl && !preserveProgress) clearProgress(currentPageUrl).catch(() => {});
   currentPageUrl = undefined;
@@ -403,7 +373,6 @@ export async function skipToChunk(chunkIndex: number): Promise<void> {
   const state = playbackState.getState();
   if (state.status === 'idle') return;
 
-  latencyTracker.mark('seek-to-audio', chunkIndex);
   stopWordTimingRelay();
   await sendToOffscreen({ type: MSG.OFFSCREEN_STOP });
 
@@ -467,15 +436,7 @@ async function playChunksSequentially(
         synthesized = await getOrStartSynthesis(tabId, i, signal, true);
       } catch (err) {
         if (signal?.aborted) return;
-        const errorMsg = err instanceof Error ? err.message : String(err);
-        console.error('Synthesis error:', errorMsg);
-        if (activeTabId) {
-          sendTabMessage(activeTabId, {
-            type: MSG.PLAYBACK_ERROR,
-            error: errorMsg,
-            chunkIndex: i,
-          }).catch(() => {});
-        }
+        console.error('Synthesis error:', err);
         failPlayback(err, 'provider', i);
         return;
       }
@@ -511,7 +472,6 @@ async function playChunksSequentially(
           type: MSG.OFFSCREEN_PLAY,
           audioBase64: synthesized.audioBase64,
           chunkIndex: i,
-          format: synthesized.format,
         },
         false,
       );
@@ -660,7 +620,6 @@ function startLookahead(
             type: MSG.OFFSCREEN_SCHEDULE_NEXT,
             audioBase64: result.audioBase64,
             chunkIndex: prefetchIndex,
-            format: result.format,
           },
           false,
         );
@@ -714,8 +673,7 @@ async function synthesizeChunk(
     clearHealth(session.config.id);
   return {
     chunkIndex,
-    audioBase64: arrayBufferToBase64(result.audioData),
-    format: result.format,
+    audioBase64: bytesToBase64(result.audioData),
     wordTimings: result.wordTimings,
     synthesizedSpeed: serverSpeed,
   };
@@ -798,16 +756,6 @@ async function synthesizeChunkWithFailover(
         providerGroup: getProviderGroupKey(candidate),
         notice: `${failedConfigName} is resting. Switched to ${candidate.name}.`,
       });
-      // Notify content script of failover
-      if (activeTabId) {
-        sendTabMessage(activeTabId, {
-          type: MSG.FAILOVER_NOTICE,
-          fromConfig: failedConfigId,
-          fromConfigName: failedConfigName,
-          toConfig: candidate.id,
-          toConfigName: candidate.name,
-        } as ExtensionMessage).catch(() => {});
-      }
     }
   }
 
@@ -820,11 +768,6 @@ export function handlePlaybackProgress(
   duration: number,
   chunkIndex: number,
 ): void {
-  const latencyEvent = latencyTracker.completeOnAudioProgress(chunkIndex);
-  if (latencyEvent) {
-    console.info('Recito playback latency', latencyEvent);
-  }
-
   if (playbackState.getState().currentChunkIndex === chunkIndex) {
     playbackState.update({
       currentTime,
