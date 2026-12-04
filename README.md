@@ -1,146 +1,34 @@
 # Recito
 
-Open-source Chrome extension (Manifest V3) that turns any web page into an audiobook with karaoke-style word highlighting. Bring Your Own Key — works with Xiaomi MiMo, OpenAI, or a custom OpenAI-compatible TTS endpoint.
+Open-source Chrome extension that reads web pages aloud with word-by-word highlighting. Bring your own key for Xiaomi MiMo, OpenAI, or any OpenAI-compatible text-to-speech service. Keys stay in your browser.
 
-Inspired by Speechify, but open-source and provider-agnostic.
+## What it does
 
-## Features
+- Reads the main content of a page, an email in Gmail, a WeRead chapter, or just the text you select.
+- Highlights the spoken word and sentence, follows along as you read, and lets you click any sentence to jump there.
+- Remembers your place on each page for a week.
+- Fails over to another key for the same provider when one is rate-limited or refused.
 
-### TTS Providers (BYOK)
+Shortcuts: `Alt+Shift+Space` play/pause, `Alt+Shift+Right`/`Left` skip. Change them at `chrome://extensions/shortcuts`.
 
-Two dedicated providers and a Custom entry for compatible services:
+## Providers
 
-| Provider | Voices | Speed range | Notes |
-|----------|--------|-------------|-------|
-| **OpenAI** | 6 (Alloy, Echo, Fable, Onyx, Nova, Shimmer) | 0.5–2.0x | Existing speech API integration |
-| **Xiaomi Mimo** | MiMo v2.5 built-in voices | — | `mimo-v2.5-tts`, complete audio playback |
-| **Custom** | Configurable | 0.5–2.0x | Any OpenAI-compatible endpoint — set base URL, model, and API key |
+- **Xiaomi MiMo** uses `mimo-v2.5-tts` and its built-in voices. It has no speed control. Saved configurations on the official endpoint move to v2.5 automatically; if your saved voice is no longer offered, pick a new one in Settings. `mimo_default` is whichever voice the deployment cluster defaults to.
+- **OpenAI** uses the Realtime API (`gpt-realtime-2.1-mini`). An OpenAI configuration pointing at another host keeps using `/audio/speech`.
+- **Custom** works with any service exposing OpenAI-compatible `/audio/speech` (and optionally `/audio/voices`). Set the base URL, model and key.
 
-You can add multiple API keys per provider. Keys are stored locally in `chrome.storage.local` — nothing leaves your browser.
+Add several keys for one provider to enable failover; custom keys fail over to each other only when they share a base URL. Groq and ElevenLabs are no longer supported: old configurations show as unsupported in Settings until you delete them.
 
-### Playback & Highlighting
+## Install
 
-- **Word + sentence highlighting** — dual-layer karaoke highlighting as audio plays. Uses the CSS Custom Highlight API where supported, with a `<mark>` fallback for older browsers.
-- **Configurable highlight colors** — 6 preset color pairs or custom RGBA values for word and sentence layers.
-- **Auto-scroll** — smoothly scrolls the highlighted text to the center of the viewport. Pauses automatically when you scroll manually (resumes after 5 seconds).
-- **Text scrubber** — hover over any text on the page to preview chunk boundaries; click to seek directly to that position.
-- **Reading progress & resume** — automatically saves your position per URL (7-day TTL). When you revisit a page, the extension offers to resume where you left off.
-- **Selection reading** — select text on a page to read just that selection instead of the full article.
-- **Speed slider** — continuous slider (0.5–2.0x) with snap-to-preset chips at 1x, 1.25x, 1.5x, 2x. Range clamps automatically per provider.
-- **Prefetch buffer** — synthesizes 2 chunks ahead for gapless playback (configurable).
+**From a cloud build** (no Node.js needed): open [Actions → CI](https://github.com/allgemeiner-intellekt/Recito/actions/workflows/ci.yml), pick a successful `main` run (or **Run workflow** for a fresh one), download the **recito-chrome** artifact, unzip it somewhere permanent, then in `chrome://extensions` enable Developer mode and **Load unpacked** that folder. To update, replace the folder's contents and click **Reload**.
 
-### Content Extraction
+**Brave on macOS**: with [GitHub CLI](https://cli.github.com) signed in, run [`update-extension.command`](./update-extension.command). It downloads the latest `main` build into this repository's `dist` folder without touching it on failure. Load `dist` unpacked once; afterwards just click **Reload** in `brave://extensions`.
 
-- **Smart extraction** — uses Mozilla Readability with a custom scoring heuristic that considers tag type, class/ID patterns, paragraph density, and link density to find the main content.
-- **Gmail support** — detects Gmail and extracts email body from Gmail-specific DOM selectors.
-- **Noise stripping** — removes nav, footer, header, aside, ads, comments, and cookie banners before extraction.
-- **Sentence-based chunking** — splits text into sentence-level chunks. Chunks target 30–50 words, preserving sentence boundaries for better prosody.
+**From source**: `npm install && npm run build`, then load `dist` unpacked. `npm run dev` rebuilds on change.
 
-### Provider maintenance scope
+## More
 
-Dedicated adapters are maintained for MiMo and OpenAI. Other services must expose an OpenAI-compatible speech API to work through Custom. Provider-specific voice discovery, timestamps, and quota tracking are not available through this generic interface.
-
-Saved Groq and ElevenLabs configurations remain in local storage and appear as unsupported in Settings. They cannot be activated or used for playback. If a retired provider was active, select a maintained provider again. Delete the old configuration when you no longer need its saved key; configure compatible services manually through Custom.
-
-MiMo uses `mimo-v2.5-tts` on the official endpoint. Saved official configurations with a missing model or `mimo-v2-tts` migrate automatically, keeping their API keys. Only the v2.5 voice catalog is offered; users with a saved historical or unavailable voice must select a voice again in Settings > Voices. `mimo_default` follows the deployment cluster, while named voices explicitly identify Chinese or English. Nonofficial MiMo base URLs keep their explicit model names and historical default; their compatibility with the current voice catalog must be checked with the service. See [provider details](PROVIDERS.md). OpenAI API migration remains tracked separately in #7.
-
-### Provider Health & Failover
-
-- **Automatic failover** — if a provider returns an error, the extension tries the next healthy config in the same provider group (up to 3 attempts per chunk).
-- **Smart cooldowns** — 401 = permanent failure (bad key), 429 = 1-min cooldown (rate limit), 403 = 5-min cooldown (quota), 5xx/network = 30-sec cooldown.
-
-### UI
-
-- **Floating toolbar** — draggable, collapsible toolbar injected into any page. Collapsed mode shows play/pause with circular progress, skip buttons, volume, and speed. Expanded mode adds a full progress bar, provider selector, and speed slider. Auto-hides when native video/audio plays.
-- **Options page** — full settings panel with sections for Appearance (theme: system/light/dark), Providers, Voices, Playback, Highlighting, Hotkeys, and Advanced (settings reset).
-- **Popup** — quick-access panel showing playback state, play/pause, speed/volume, word count, and current position.
-- **Onboarding wizard** — 3-step setup flow for first-time users.
-- **Toast notifications** — non-intrusive feedback for failover events and errors.
-
-### Keyboard Shortcuts
-
-| Shortcut | Action |
-|----------|--------|
-| `Alt+Shift+Space` | Play / Pause |
-| `Alt+Shift+Right` | Skip forward |
-| `Alt+Shift+Left` | Skip backward |
-
-## Installation
-
-### Chrome Web Store
-
-Coming soon.
-
-### Download a Cloud Build
-
-No local Node.js installation or compilation is required.
-
-1. Sign in to GitHub and open [Actions → CI](https://github.com/allgemeiner-intellekt/Recito/actions/workflows/ci.yml).
-2. Select a successful run for the `main` branch. To request a fresh build, click **Run workflow**, select `main`, and wait for it to finish.
-3. Under **Artifacts**, download **recito-chrome**. Build artifacts are retained for 30 days. Builds also run automatically for pushes and pull requests to `main`.
-4. Extract the downloaded ZIP into a folder you will keep on your computer.
-5. Open `chrome://extensions`, enable **Developer mode**, click **Load unpacked**, and select the extracted folder containing `manifest.json`.
-
-To update, replace the contents of that folder with a newer cloud build and click **Reload** on the extension in `chrome://extensions`.
-
-### Quick Updates in Brave on macOS
-
-If Brave already loads this repository's `dist` folder, keep that installation. The updater downloads a cloud build into the same folder, so you can keep your existing extension ID and settings without reinstalling or compiling locally.
-
-1. Install [GitHub CLI](https://cli.github.com) and sign in once with `gh auth login --hostname github.com`.
-2. Double-click [`update-extension.command`](./update-extension.command) in Finder, or run `./update-extension.command` in a terminal.
-3. When the download finishes, the script opens `brave://extensions`. Click **Reload** on Recito, then refresh any pages where you use it.
-
-The updater selects the latest successful `main` CI run triggered by a push or a manual run. Pull-request preview builds are excluded. It downloads and checks the new build before replacing `dist`; a failed download leaves your installed files untouched. If the artifact has expired or is missing, request a fresh build with **Run workflow** in Actions. Updating does not require `git pull`, npm, or Node.js.
-
-For a first install, run the updater, then use **Load unpacked** in `brave://extensions` to select this repository's `dist` folder. Keep that path fixed and use **Reload** for later updates.
-
-Unpacked installations still need the browser's **Reload** step. Browser-managed automatic updates are available through a Chrome Web Store installation once the extension is published there.
-
-### Developer Install
-
-1. Clone the repository:
-   ```bash
-   git clone https://github.com/allgemeiner-intellekt/recito.git
-   cd recito
-   ```
-
-2. Install dependencies:
-   ```bash
-   npm install
-   ```
-
-3. Build the extension:
-   ```bash
-   npm run build
-   ```
-
-4. Load in Chrome:
-   - Open `chrome://extensions`
-   - Enable "Developer mode"
-   - Click "Load unpacked"
-   - Select the `dist` folder
-
-For development with hot reload:
-```bash
-npm run dev
-```
-
-## Usage
-
-1. Click the Recito icon in your toolbar
-2. Add a TTS provider and API key in the options page
-3. Navigate to any web page and click **Play** in the popup or floating toolbar
-4. The page will be read aloud with word-by-word highlighting
-
-## Contributing
-
-See [CONTRIBUTING.md](./CONTRIBUTING.md) for development setup and guidelines.
-
-## Security
-
-See [SECURITY.md](./SECURITY.md) for information on how API keys are stored and our security practices.
-
-## License
-
-MIT — see [LICENSE](./LICENSE) for details.
+- [CONTRIBUTING.md](./CONTRIBUTING.md) for development
+- [SECURITY.md](./SECURITY.md) for how keys are handled
+- MIT [license](./LICENSE)

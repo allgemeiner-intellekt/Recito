@@ -135,7 +135,7 @@ export async function saveSettings(settings: AppSettings): Promise<void> {
 
 // === Reading Progress ===
 
-export interface ReadingProgress {
+interface ReadingProgress {
   url: string;
   chunkIndex: number;
   totalChunks: number;

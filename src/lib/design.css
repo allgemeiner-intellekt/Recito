@@ -3,8 +3,8 @@
 :host {
   --ui: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --serif: 'Iowan Old Style', 'Palatino Linotype', Palatino, Charter, Georgia, serif;
-  --shadow-1: var(--shadow-sm);
-  --shadow-2: var(--shadow-md);
+  --shadow-1: 0 2px 6px #00000012;
+  --shadow-2: 0 8px 24px #00000020;
   --rc-word: color-mix(in srgb, var(--mark) 70%, transparent);
   --rc-sent: color-mix(in srgb, var(--mark) 20%, transparent);
 }
@@ -45,9 +45,6 @@ button {
 :focus-visible {
   outline: 2px solid var(--ink);
   outline-offset: 2px;
-}
-.num {
-  font-variant-numeric: tabular-nums;
 }
 /* ============ Shared controls ============ */
 .btn {
@@ -405,12 +402,6 @@ input[type='range'] {
   touch-action: none;
   user-select: none;
 }
-.rp.dragging .rp-bar {
-  cursor: grabbing;
-}
-.rp.dragging {
-  transition: none !important;
-}
 .rp-play {
   position: relative;
   width: 40px;
@@ -550,82 +541,7 @@ input[type='range'] {
 .rp[data-layout='rail'][data-side='left'] .rp-more .ic {
   transform: scaleX(-1);
 }
-/* dock (alternative) */
-.rp[data-layout='dock'] {
-  bottom: 16px;
-  left: 50%;
-  transform: translateX(-50%);
-}
-.rp[data-layout='dock'][data-pos='left'] {
-  left: 16px;
-  transform: none;
-}
-.rp[data-layout='dock'][data-pos='right'] {
-  left: auto;
-  right: 16px;
-  transform: none;
-}
-.rp[data-layout='dock'] .rp-bar {
-  padding-right: 6px;
-}
-.rp[data-layout='dock'] .rp-time {
-  margin: 0 6px 0 6px;
-  min-width: 40px;
-  text-align: left;
-  font-size: 12px;
-}
-.rp[data-layout='dock'] .rp-sep {
-  width: 1px;
-  height: 20px;
-  margin: 0 3px;
-}
-.rp[data-layout='dock'] .rp-play {
-  order: 2;
-}
-.rp[data-layout='dock'] .rp-back {
-  order: 1;
-}
-.rp[data-layout='dock'] .rp-time {
-  order: 4;
-}
-.rp[data-layout='dock'] .rp-extra {
-  order: 3;
-  display: contents;
-}
-.rp[data-layout='dock'] .rp-extra > div {
-  display: contents;
-}
-.rp[data-layout='dock'] .rp-fwd {
-  order: 3;
-}
-.rp[data-layout='dock'] .rp-sep,
-.rp[data-layout='dock'] .rp-speed {
-  order: 5;
-}
-.rp[data-layout='dock'] .rp-more {
-  order: 6;
-}
-.rp[data-layout='dock'] .rp-close {
-  order: 7;
-}
-.rp[data-layout='dock'] .rp-more .ic {
-  transform: rotate(90deg);
-}
-.rp[data-layout='dock'] .rp-fly {
-  bottom: calc(100% + 8px);
-  left: 50%;
-  transform: translateX(-50%);
-  flex-direction: column-reverse;
-}
-.rp[data-layout='dock'][data-pos='left'] .rp-fly {
-  left: 0;
-  transform: none;
-}
-.rp[data-layout='dock'][data-pos='right'] .rp-fly {
-  left: auto;
-  right: 0;
-  transform: none;
-}
+
 /* flyout: notices + panel */
 .rp-fly {
   position: absolute;
@@ -770,20 +686,6 @@ input[type='range'] {
   font-size: 12px;
   color: var(--ink-2);
 }
-.dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--ok);
-  display: inline-block;
-  margin-right: 6px;
-}
-.dot.wait {
-  background: var(--warn);
-}
-.dot.bad {
-  background: var(--danger);
-}
 .rp-return {
   position: absolute;
   left: 50%;
@@ -793,9 +695,6 @@ input[type='range'] {
   box-shadow: var(--shadow-2);
   border-radius: 20px;
 }
-.rp[data-layout='dock'] ~ .rp-return {
-  bottom: 80px;
-}
 
 /* ============ Popup ============ */
 .pp {
@@ -803,16 +702,6 @@ input[type='range'] {
   background: var(--paper);
   color: var(--ink);
   font: 13px/1.4 var(--ui);
-}
-.pp-live {
-  position: absolute;
-  top: 4px;
-  right: 8px;
-  z-index: 50;
-  border-radius: 10px;
-  overflow: hidden;
-  border: 1px solid var(--line-2);
-  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.25);
 }
 .pp-head {
   display: flex;
@@ -1048,9 +937,6 @@ input[type='range'] {
   gap: 8px;
   flex: none;
 }
-.row.stack {
-  display: block;
-}
 .grp-head {
   display: flex;
   align-items: center;
@@ -1242,17 +1128,6 @@ input[type='range'] {
   padding: 1px 3px;
   margin: 0 -3px;
 }
-html.hl-underline .preview .w {
-  background: none;
-  text-decoration: underline 3px var(--mark-strong);
-  text-underline-offset: 3px;
-}
-html.hl-sentence .preview .w {
-  background: none;
-}
-html.hl-sentence .preview .s {
-  background: color-mix(in srgb, var(--mark) 34%, transparent);
-}
 kbd {
   font:
     12px ui-monospace,
@@ -1297,12 +1172,6 @@ dialog.sheet::backdrop {
 }
 .pf-result {
   margin-top: 14px;
-}
-.pf-privacy {
-  font-size: 12px;
-  color: var(--ink-2);
-  margin-left: auto;
-  text-align: right;
 }
 
 /* ============ Setup ============ */

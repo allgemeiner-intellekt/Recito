@@ -1,6 +1,6 @@
 import type { TextBlock, TextMapResult } from '@shared/types';
 
-export interface CollectBlocksOptions {
+interface CollectBlocksOptions {
   /** Keep only text nodes that belong to the readable content. */
   include?: (node: Text) => boolean;
   /** Keep only characters inside this global offset range (selection mode). */

@@ -328,7 +328,7 @@ export function closeAllRealtimeSessions(): void {
 
 // === HTTP: client secrets ===
 
-export async function mintClientSecret(
+async function mintClientSecret(
   options: Pick<RealtimeSessionOptions, 'apiKey' | 'voice' | 'speed'>,
   signal?: AbortSignal,
 ): Promise<string> {

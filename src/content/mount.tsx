@@ -37,11 +37,7 @@ export function mountToolbar() {
   // Apply theme class to host
   async function applyToolbarTheme() {
     const settings = await getSettings();
-    const resolved = resolveTheme(settings.theme);
-    host.classList.toggle('light', resolved === 'light');
-    host.classList.toggle('dark', resolved === 'dark');
-
-    host.dataset.theme = resolved;
+    host.dataset.theme = resolveTheme(settings.theme);
     host.dataset.ink = settings.ink;
   }
 
