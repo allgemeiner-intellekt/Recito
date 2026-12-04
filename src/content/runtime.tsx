@@ -5,7 +5,6 @@ import { getSelectedText } from './extraction/selection';
 import {
   canReuseExtraction,
   createExtractionCacheEntry,
-  createExtractionCacheKey,
   type ExtractionCacheEntry,
 } from './extraction/session-cache';
 import { chunkBlocks, chunkText } from '@shared/chunker';
@@ -15,7 +14,7 @@ import { wordCount as countWords } from './extraction/generic';
 import { mountToolbar } from './mount';
 import { useToolbarStore } from './state/store';
 import { getSettings, getProgress } from '@shared/storage';
-import { resolveHighlightSettings } from '@shared/accent-colors';
+import { normalizeSettings, resolveHighlightSettings } from '@shared/settings-model';
 import { PlaybackAnnotations } from './highlighting/playback-annotations';
 import { extractWeread, isWeread, type WereadChapter } from './weread/reader';
 
@@ -77,32 +76,16 @@ let currentExtraction: ExtractionCacheEntry | null = null;
 let annotations: PlaybackAnnotations | null = null;
 window.addEventListener('recito:return', () => annotations?.returnToReading());
 
-// Mount the floating toolbar into the page
-
-// Listen for settings changes to update highlight colors in real-time
+// Apply highlight setting changes to the running session.
 chrome.storage.onChanged.addListener((changes, areaName) => {
-  if (areaName !== 'local' || !changes['ir-settings']) return;
-  try {
-    const newSettings = changes['ir-settings'].newValue;
-    if (newSettings?.highlight && annotations) {
-      const resolved = {
-        ...resolveHighlightSettings(newSettings.highlight, newSettings.themeColor ?? null),
-        style: newSettings.highlightStyle,
-      };
-      annotations.updateColors(resolved);
-    }
-  } catch (err) {
-    console.error('[content] Failed to update highlight settings:', err);
-  }
+  const value = changes['ir-settings']?.newValue;
+  if (areaName !== 'local' || !value || !annotations) return;
+  annotations.updateColors(resolveHighlightSettings(normalizeSettings(value)));
 });
 
 export async function handleMessage(message: ExtensionMessage): Promise<unknown> {
   const store = useToolbarStore.getState();
-  if (
-    [MSG.EXTRACT_CONTENT, MSG.SHOW_TOOLBAR, MSG.PLAYBACK_STATE_CHANGED, MSG.START_READING].includes(
-      message.type as typeof MSG.EXTRACT_CONTENT,
-    )
-  ) {
+  if (message.type === MSG.EXTRACT_CONTENT || message.type === MSG.PLAYBACK_STATE_CHANGED) {
     mountToolbar();
     setupNativeMediaDetection();
   }
@@ -114,13 +97,8 @@ export async function handleMessage(message: ExtensionMessage): Promise<unknown>
       const fromSelection = Boolean(!isWeread() && selection && message.fromSelection !== false);
       selectionScope = fromSelection;
       const readingSettings = await getSettings();
-      const extractionKey = createExtractionCacheKey({
-        url: window.location.href,
-        fromSelection,
-        selectionText: selection?.text ?? null,
-        chunkConfig: message.chunkConfig,
-        skipReferences: readingSettings.playback.skipReferences,
-      });
+      // Only whole-page extractions are reused (selections keep no text map).
+      const extractionKey = `${window.location.href}|${readingSettings.playback.skipReferences}`;
 
       if (
         message.startOffset === undefined &&
@@ -138,7 +116,6 @@ export async function handleMessage(message: ExtensionMessage): Promise<unknown>
           ),
         ) === currentSpokenText
       ) {
-        store._setTotalChunks(currentChunks.length);
         store.showToolbar();
 
         if (!annotations) {
@@ -170,7 +147,7 @@ export async function handleMessage(message: ExtensionMessage): Promise<unknown>
         const text = readingSettings.playback.skipReferences
           ? chapter.text.split(/(?:\n|^)(?:References|Bibliography|Footnotes)\s*(?:\n|$)/i)[0]
           : chapter.text;
-        currentChunks = chunkText(text, message.chunkConfig);
+        currentChunks = chunkText(text);
         currentTextMap = null;
         currentInclude = null;
         currentExtraction = createExtractionCacheEntry({
@@ -180,7 +157,6 @@ export async function handleMessage(message: ExtensionMessage): Promise<unknown>
           totalChunks: currentChunks.length,
           sourceElement: chapter.root,
         });
-        store._setTotalChunks(currentChunks.length);
         store.showToolbar();
         await initializePlaybackAnnotations(chapter);
       } else {
@@ -212,7 +188,7 @@ export async function handleMessage(message: ExtensionMessage): Promise<unknown>
         }
         currentSpokenText = spokenText(blocks);
         wordCount = countWords(currentSpokenText);
-        currentChunks = chunkBlocks(blocks, message.chunkConfig);
+        currentChunks = chunkBlocks(blocks);
         currentTextMap = textMap;
         currentInclude = include;
         currentExtraction = createExtractionCacheEntry({
@@ -222,7 +198,6 @@ export async function handleMessage(message: ExtensionMessage): Promise<unknown>
           totalChunks: currentChunks.length,
           sourceElement: sourceEl,
         });
-        store._setTotalChunks(currentChunks.length);
         store.showToolbar();
         await initializePlaybackAnnotations(document.body, textMap);
       }
@@ -273,14 +248,9 @@ export async function handleMessage(message: ExtensionMessage): Promise<unknown>
         readable: text.trim().length > 0,
       };
     }
-    case MSG.RETURN_TO_READING:
-      annotations?.returnToReading();
-      return { ok: true };
-
     case MSG.PLAYBACK_PROGRESS: {
       const progress = message.duration > 0 ? message.currentTime / message.duration : 0;
-      store._setChunkProgress(progress, message.currentTime);
-      store._setCurrentChunk(message.chunkIndex);
+      store._setProgress(message.chunkIndex, progress, message.currentTime);
       const chunk = currentChunks[message.chunkIndex];
       if (chunk) annotations?.highlightProgress(chunk, message.currentTime, message.duration);
       // If playback was started outside the content toolbar, the local store
@@ -297,10 +267,7 @@ export async function handleMessage(message: ExtensionMessage): Promise<unknown>
     }
 
     case MSG.CHUNK_COMPLETE: {
-      store._addChunkDuration(store.currentChunkTime);
-      store._setCurrentChunk(message.chunkIndex + 1);
-      store._setChunkProgress(0);
-      // Clear highlights for completed chunk
+      useToolbarStore.setState({ currentChunkIndex: message.chunkIndex + 1 });
       annotations?.clearAll();
       return { ok: true };
     }
@@ -311,18 +278,6 @@ export async function handleMessage(message: ExtensionMessage): Promise<unknown>
       return { ok: true };
     }
 
-    case MSG.PLAYBACK_ERROR: {
-      console.error('Recito playback error:', message.error);
-      store._setPlaybackStatus('error');
-      return { ok: true };
-    }
-
-    case MSG.START_READING: {
-      store._setPlaybackStatus('loading');
-      store.showToolbar();
-      return { ok: true };
-    }
-
     case MSG.STOP: {
       destroyPlaybackAnnotations();
       cleanupNativeMediaDetection();
@@ -330,32 +285,8 @@ export async function handleMessage(message: ExtensionMessage): Promise<unknown>
       return { ok: true };
     }
 
-    case MSG.FAILOVER_NOTICE: {
-      if ('toConfigName' in message) {
-        store._showToast(
-          `${message.fromConfigName ?? 'The current key'} is resting. Switched to ${message.toConfigName}.`,
-        );
-      }
-      return { ok: true };
-    }
-
     case MSG.GET_PAGE_URL: {
       return window.location.href;
-    }
-
-    case MSG.RESUME_FROM_PROGRESS: {
-      if ('chunkIndex' in message) {
-        store._showToast(`Resuming from where you left off`);
-      }
-      return { ok: true };
-    }
-
-    case MSG.SHOW_TOOLBAR: {
-      store.showToolbar();
-      if (message.error) {
-        store._showToast(message.error);
-      }
-      return { ok: true };
     }
   }
 }
@@ -369,11 +300,7 @@ async function initializePlaybackAnnotations(
   source: Element | WereadChapter,
   textMap?: TextMapResult,
 ): Promise<void> {
-  const settings = await getSettings();
-  const resolvedHighlight = {
-    ...resolveHighlightSettings(settings.highlight, settings.themeColor),
-    style: settings.highlightStyle,
-  };
+  const resolvedHighlight = resolveHighlightSettings(await getSettings());
   destroyPlaybackAnnotations();
   annotations = new PlaybackAnnotations(source, currentChunks, resolvedHighlight, {
     isActive: () => {

@@ -15,7 +15,6 @@ const {
   mockSetVolume,
   mockGetActiveTab,
   mockHandlePlaybackProgress,
-  mockGetState,
   mockGetAllHealth,
   mockClearHealth,
   mockTabsQuery,
@@ -34,7 +33,6 @@ const {
   mockSetVolume: vi.fn(),
   mockGetActiveTab: vi.fn(),
   mockHandlePlaybackProgress: vi.fn(),
-  mockGetState: vi.fn(),
   mockGetAllHealth: vi.fn(),
   mockClearHealth: vi.fn(),
   mockTabsQuery: vi.fn(),
@@ -61,10 +59,6 @@ vi.mock('./orchestrator', () => ({
   handlePlaybackProgress: mockHandlePlaybackProgress,
 }));
 
-vi.mock('./playback-state', () => ({
-  playbackState: { getState: mockGetState },
-}));
-
 vi.mock('./failover', () => ({
   markFailed: vi.fn(),
   getAllHealth: mockGetAllHealth,
@@ -77,7 +71,6 @@ vi.mock('@providers/registry', () => ({
 
 vi.mock('@shared/storage', () => ({
   getProviders: vi.fn(),
-  setActiveProviderGroup: vi.fn(),
 }));
 
 vi.stubGlobal('chrome', {
@@ -201,19 +194,6 @@ describe('routeMessage', () => {
 
       expect(mockResumePlayback).toHaveBeenCalled();
       expect(response).toEqual({ ok: true });
-    });
-  });
-
-  describe('MSG.GET_STATE', () => {
-    it('returns current playback state', async () => {
-      const mockState = { status: 'playing', currentChunkIndex: 3, totalChunks: 10 };
-      mockGetState.mockReturnValue(mockState);
-
-      const response = await new Promise<unknown>((resolve) => {
-        routeMessage({ type: MSG.GET_STATE }, mockSender, resolve);
-      });
-
-      expect(response).toEqual(mockState);
     });
   });
 

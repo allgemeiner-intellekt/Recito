@@ -1,5 +1,5 @@
 import type { TTSProvider, ProviderConfig, Voice, SynthesisResult, SynthesisOptions } from '@shared/types';
-import { hasLikelyValidApiKeyFormat } from './api-key-format';
+import { base64ToBytes } from '@shared/base64';
 import { ApiError } from '@shared/api-error';
 import { withTimeoutSignal } from '@shared/abort';
 import { MIMO_BASE_URL, MIMO_MODEL, isOfficialMimoEndpoint, resolveMimoModel } from '@shared/mimo-config';
@@ -47,15 +47,6 @@ function buildRequestBody(text: string, voiceId: string, model: string): Record<
   };
 }
 
-function base64ToArrayBuffer(base64: string): ArrayBuffer {
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return bytes.buffer;
-}
-
 export const mimoProvider: TTSProvider = {
   id: 'mimo',
   name: 'Xiaomi Mimo',
@@ -88,16 +79,7 @@ export const mimoProvider: TTSProvider = {
       throw ApiError.fromNetworkError(err, 'mimo');
     }
 
-    if (!response.ok) {
-      const errBody = await response.text().catch(() => '');
-      if (response.status === 401) {
-        throw new ApiError('Invalid API key. Please check your Mimo API key.', 401, 'mimo', false);
-      }
-      if (response.status === 429) {
-        throw new ApiError('Rate limit exceeded. Please try again later.', 429, 'mimo', true);
-      }
-      throw ApiError.fromResponse(response.status, errBody || response.statusText, 'mimo', response.headers);
-    }
+    if (!response.ok) throw await ApiError.fromResponse(response, 'mimo');
 
     let json: Record<string, unknown>;
     try {
@@ -121,27 +103,6 @@ export const mimoProvider: TTSProvider = {
       );
     }
 
-    const audioData = base64ToArrayBuffer(audioBase64);
-    return { audioData, format: 'mp3' };
-  },
-
-  async validateKey(config: ProviderConfig): Promise<boolean> {
-    if (!hasLikelyValidApiKeyFormat(config)) {
-      return false;
-    }
-
-    const baseUrl = (config.baseUrl?.trim() || MIMO_BASE_URL).replace(/\/+$/, '');
-    try {
-      const body = buildRequestBody('test', voicesForConfig(config)[0]!.id, resolveMimoModel(config));
-      const response = await fetch(`${baseUrl}/chat/completions`, {
-        signal: AbortSignal.timeout(15_000),
-        method: 'POST',
-        headers: buildHeaders(config.apiKey),
-        body: JSON.stringify(body),
-      });
-      return response.ok;
-    } catch {
-      return false;
-    }
+    return { audioData: base64ToBytes(audioBase64).buffer as ArrayBuffer, format: 'mp3' };
   },
 };

@@ -16,9 +16,8 @@ import {
   getActiveTab,
   handlePlaybackProgress,
 } from './orchestrator';
-import { playbackState } from './playback-state';
 import { getProvider } from '@providers/registry';
-import { getProviders, setActiveProviderGroup } from '@shared/storage';
+import { getProviders } from '@shared/storage';
 import { ApiError } from '@shared/api-error';
 import { getAllHealth, clearHealth, markFailed } from './failover';
 
@@ -33,27 +32,12 @@ export async function routeMessage(
       case MSG.PLAY: {
         const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
         if (tab?.id) {
-          try {
-            startPlayback(
-              tab.id,
-              message.fromSelection,
-              message.startChunk,
-              message.startOffset,
-            ).catch((err) => failPlayback(err));
-            sendResponse({ ok: true });
-          } catch (err) {
-            sendResponse({ error: err instanceof Error ? err.message : String(err) });
-          }
-        } else {
-          sendResponse({ error: 'No active tab' });
-        }
-        break;
-      }
-
-      case MSG.START_READING: {
-        const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-        if (tab?.id) {
-          startPlayback(tab.id).catch((error) => failPlayback(error));
+          startPlayback(
+            tab.id,
+            message.fromSelection,
+            message.startChunk,
+            message.startOffset,
+          ).catch((err) => failPlayback(err));
           sendResponse({ ok: true });
         } else {
           sendResponse({ error: 'No active tab' });
@@ -115,10 +99,6 @@ export async function routeMessage(
         sendResponse({ ok: true });
         break;
 
-      case MSG.GET_STATE:
-        sendResponse(playbackState.getState());
-        break;
-
       // === Offscreen → SW: relay progress/completion/errors to content script ===
       case MSG.PLAYBACK_PROGRESS: {
         handlePlaybackProgress(message.currentTime, message.duration, message.chunkIndex);
@@ -130,12 +110,7 @@ export async function routeMessage(
         break;
       }
 
-      case MSG.PLAYBACK_ERROR:
-        failPlayback(new Error(message.error), 'provider', message.chunkIndex);
-        sendResponse({ ok: true });
-        break;
-      case MSG.CHUNK_COMPLETE:
-      case MSG.WORD_TIMING: {
+      case MSG.CHUNK_COMPLETE: {
         const targetTab = getActiveTab();
         if (targetTab) {
           chrome.tabs.sendMessage(targetTab, message).catch(() => {});
@@ -144,9 +119,7 @@ export async function routeMessage(
         break;
       }
 
-      // === Content extraction (popup → content script) ===
-      case MSG.EXTRACT_CONTENT:
-      case MSG.GET_CHUNK:
+      // === Page info (popup → content script) ===
       case MSG.GET_PAGE_INFO: {
         const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
         if (tab?.id) {
@@ -159,7 +132,7 @@ export async function routeMessage(
         break;
       }
 
-      // === Provider management — actually execute provider operations ===
+      // === Provider management ===
       case MSG.TEST_KEY: {
         try {
           const provider = getProvider(message.config.providerId);
@@ -180,17 +153,6 @@ export async function routeMessage(
         }
         break;
       }
-      case MSG.VALIDATE_KEY: {
-        try {
-          const provider = getProvider(message.config.providerId);
-          const isValid = await provider.validateKey(message.config);
-          sendResponse(isValid);
-        } catch (err) {
-          sendResponse(false);
-        }
-        break;
-      }
-
       case MSG.LIST_VOICES: {
         try {
           // providerId here is the config ID, find the actual config
@@ -206,22 +168,6 @@ export async function routeMessage(
         } catch (err) {
           sendResponse({ error: err instanceof Error ? err.message : String(err) });
         }
-        break;
-      }
-
-      case MSG.SET_ACTIVE_PROVIDER: {
-        try {
-          await setActiveProviderGroup(message.groupKey);
-          sendResponse({ ok: true });
-        } catch (err) {
-          sendResponse({ error: String(err) });
-        }
-        break;
-      }
-
-      case MSG.SYNTHESIZE: {
-        // Not used directly (orchestrator handles synthesis internally)
-        sendResponse({ error: 'Use PLAY to start playback' });
         break;
       }
 

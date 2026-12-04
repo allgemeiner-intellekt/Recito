@@ -4,7 +4,7 @@ import { openaiProvider } from './openai';
 import { customProvider } from './custom';
 import { mimoProvider } from './mimo';
 
-export interface ProviderMeta {
+interface ProviderMeta {
   id: string;
   name: string;
   description: string;
@@ -23,17 +23,6 @@ export function getProvider(providerId: string): TTSProvider {
     throw new Error(`Provider "${providerId}" is no longer supported. Select MiMo, OpenAI, or configure a compatible service as Custom in Settings.`);
   }
   return provider;
-}
-
-export interface ChunkLimits {
-  minWords: number;
-  maxWords: number;
-  splitThreshold: number;
-}
-
-export function getChunkLimits(_providerId: string): ChunkLimits {
-  // All maintained providers use sentence chunks with the same sizing.
-  return { minWords: 30, maxWords: 50, splitThreshold: 80 };
 }
 
 export const PROVIDER_LIST: ProviderMeta[] = [

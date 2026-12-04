@@ -1,45 +1,11 @@
 # Security Policy
 
-## API Key Storage
+## Keys and data
 
-Recito stores API keys exclusively in `chrome.storage.local`, which is:
+Recito stores provider configurations, including API keys, in `chrome.storage.local`. They are never synced and are sent only to the provider endpoint you configured. **Export** in Settings writes your keys in plain text to `recito-settings.json`; treat that file like a password. Recito has no analytics, telemetry or crash reporting, and makes no network requests other than to your TTS provider.
 
-- **Local only** - Data never leaves your device via Chrome Sync
-- **Extension-scoped** - Only this extension can access its storage
-- **Encrypted at rest** - Protected by your OS-level disk encryption
+The permissions it requests are declared in [`manifest.config.ts`](./manifest.config.ts).
 
-API keys are never:
-- Sent to any server other than the TTS provider you configured
-- Synced to the cloud via `chrome.storage.sync`
-- Logged, collected, or transmitted to the extension developers
+## Reporting a vulnerability
 
-## Data Collection
-
-Recito collects **no data whatsoever**:
-
-- No analytics or telemetry
-- No usage tracking
-- No crash reporting to external services
-- No network requests except direct TTS API calls to your configured provider
-
-## Permissions
-
-The extension requests only the permissions it needs:
-
-| Permission | Purpose |
-|------------|---------|
-| `storage` | Save provider configs and settings locally |
-| `activeTab` | Access the current page to extract text |
-| `scripting` | Inject the content script for highlighting |
-| `offscreen` | Play audio via an offscreen document |
-| `alarms` | Keep the service worker alive during playback |
-
-## Responsible Disclosure
-
-If you discover a security vulnerability, please report it responsibly:
-
-1. **Do not** open a public GitHub issue
-2. Email the maintainers with details of the vulnerability
-3. Allow reasonable time for a fix before public disclosure
-
-We appreciate your help keeping Recito secure for everyone.
+Please keep vulnerability details out of public issues. Open an issue asking the maintainers for a private contact, share the details there once one is given, and allow reasonable time for a fix before disclosure.

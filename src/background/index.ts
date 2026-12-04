@@ -4,7 +4,6 @@ import { playbackState } from './playback-state';
 import { cleanOldProgress, getSettings } from '@shared/storage';
 import { MSG, sendTabMessage } from '@shared/messages';
 import { connectPopup } from './popup-connection';
-import { updateIcon } from './icon-renderer';
 import {
   startPlayback,
   failPlayback,
@@ -56,7 +55,11 @@ playbackState.onStateChange((state) => {
     if (state.notice)
       noticeTimer = setTimeout(
         () => playbackState.update({ notice: undefined }),
-        state.notice.startsWith('Finished') ? 5000 : 7000,
+        state.notice.startsWith('Resuming')
+          ? 3000
+          : state.notice.startsWith('Finished')
+            ? 5000
+            : 7000,
       );
   }
   if (state.status === 'playing' || state.status === 'loading') {
@@ -182,13 +185,12 @@ chrome.contextMenus.onClicked.addListener((info) => {
   }
 });
 
-// Set icon to match accent color on startup and when settings change
+// The toolbar icon opens the popup or starts reading, per settings.
 async function applyActionSettings() {
   const settings = await getSettings();
   await chrome.action.setPopup({
     popup: settings.iconClick === 'popup' ? 'src/popup/index.html' : '',
   });
-  await updateIcon();
 }
 applyActionSettings().catch(() => {});
 

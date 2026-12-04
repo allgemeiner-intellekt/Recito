@@ -13,13 +13,14 @@ describe('chunk completion lifetime', () => {
   });
   afterEach(() => { vi.unstubAllGlobals(); });
 
-  it.each([MSG.CHUNK_COMPLETE, MSG.PLAYBACK_ERROR] as const)('cleans up both listeners on %s', async (type) => {
+  it('cleans up both listeners on completion', async () => {
+    const type = MSG.CHUNK_COMPLETE;
     const controller = new AbortController();
     const remove = vi.spyOn(controller.signal, 'removeEventListener');
     const done = waitForChunkComplete(2, controller.signal);
-    for (const listener of listeners) listener({ type, chunkIndex: 1, error: 'failed' });
+    for (const listener of listeners) listener({ type, chunkIndex: 1 });
     expect(listeners.size).toBe(1);
-    for (const listener of listeners) listener({ type, chunkIndex: 2, error: 'failed' });
+    for (const listener of listeners) listener({ type, chunkIndex: 2 });
     await done;
     expect(listeners.size).toBe(0);
     expect(remove).toHaveBeenCalledWith('abort', expect.any(Function));

@@ -1,13 +1,14 @@
 import type { TextBlock, TextChunk } from '@shared/types';
 import { splitSentenceStrings } from '../content/extraction/sentence-splitter';
 
-export interface ChunkConfig {
-  minWords: number;
-  maxWords: number;
+interface ChunkConfig {
+  /** Sentences longer than this are cut at clause boundaries... */
   splitThreshold: number;
+  /** ...into pieces of at most this many words. */
+  maxWords: number;
 }
 
-const DEFAULT_CONFIG: ChunkConfig = { minWords: 15, maxWords: 25, splitThreshold: 50 };
+const DEFAULT_CONFIG: ChunkConfig = { maxWords: 50, splitThreshold: 80 };
 function countWords(text: string): number {
   return text.split(/\s+/).filter(Boolean).length;
 }

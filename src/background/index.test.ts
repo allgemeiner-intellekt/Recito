@@ -10,9 +10,8 @@ vi.mock('./playback-state', () => ({
 vi.mock('@shared/storage', () => ({
   cleanOldProgress: vi.fn().mockResolvedValue(undefined),
   getActiveProvider: vi.fn(),
-  getSettings: vi.fn().mockResolvedValue({ themeColor: null, iconClick: 'popup' }),
+  getSettings: vi.fn().mockResolvedValue({ iconClick: 'popup' }),
 }));
-vi.mock('./icon-renderer', () => ({ updateIcon: vi.fn() }));
 vi.mock('./orchestrator', () => ({
   startPlayback: vi.fn(),
   failPlayback: vi.fn(),

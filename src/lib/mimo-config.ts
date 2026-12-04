@@ -2,7 +2,7 @@ import type { ProviderConfig } from './types';
 
 export const MIMO_BASE_URL = 'https://api.xiaomimimo.com/v1';
 export const MIMO_MODEL = 'mimo-v2.5-tts';
-export const LEGACY_MIMO_MODEL = 'mimo-v2-tts';
+const LEGACY_MIMO_MODEL = 'mimo-v2-tts';
 
 export function isOfficialMimoEndpoint(baseUrl?: string): boolean {
   const value = baseUrl?.trim();

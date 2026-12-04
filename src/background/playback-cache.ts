@@ -1,4 +1,4 @@
-export interface AudioCacheEntry {
+interface AudioCacheEntry {
   chunkIndex: number;
   audioBase64: string;
 }

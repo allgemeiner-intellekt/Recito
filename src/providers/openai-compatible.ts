@@ -1,4 +1,6 @@
+import type { ProviderConfig, SynthesisOptions, Voice } from '@shared/types';
 import { ApiError } from '@shared/api-error';
+import { withTimeoutSignal } from '@shared/abort';
 
 export function buildOpenAICompatibleUrl(baseUrl: string, path: string): string {
   const trimmedBaseUrl = baseUrl.trim().replace(/\/+$/, '');
@@ -9,60 +11,48 @@ export function buildOpenAICompatibleUrl(baseUrl: string, path: string): string 
 }
 
 /**
- * Assert that a TTS response has an audio content-type.
- * Throws ApiError if the content-type is not audio/* or application/octet-stream.
+ * Request complete MP3 audio from an OpenAI-compatible `/audio/speech` endpoint.
+ * `checkAudioType` rejects responses not labelled as audio before they are saved or played.
  */
-export function assertAudioContentType(response: Response, providerId: string): void {
+export async function synthesizeSpeech(
+  baseUrl: string,
+  model: string,
+  text: string,
+  voice: Voice,
+  config: ProviderConfig,
+  options: SynthesisOptions | undefined,
+  checkAudioType: boolean,
+): Promise<ArrayBuffer> {
+  let response: Response;
+  try {
+    response = await fetch(buildOpenAICompatibleUrl(baseUrl, '/audio/speech'), {
+      signal: withTimeoutSignal(options?.signal, 30_000),
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${config.apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model,
+        input: text,
+        voice: voice.id,
+        response_format: 'mp3',
+        speed: options?.speed ?? 1.0,
+      }),
+    });
+  } catch (err) {
+    throw ApiError.fromNetworkError(err, config.providerId);
+  }
+  if (!response.ok) throw await ApiError.fromResponse(response, config.providerId);
+
   const contentType = response.headers.get('content-type') ?? '';
-  if (!contentType.includes('audio/') && !contentType.includes('application/octet-stream')) {
+  if (checkAudioType && !contentType.includes('audio/') && !contentType.includes('application/octet-stream')) {
     throw new ApiError(
       `Unexpected response type: ${contentType || 'unknown'}`,
       response.status,
-      providerId,
+      config.providerId,
       false,
     );
   }
-}
-
-export async function validateOpenAICompatibleKey(
-  baseUrl: string,
-  headers: HeadersInit,
-): Promise<boolean> {
-  return validateOpenAICompatibleSpeech(baseUrl, headers, {
-    model: 'tts-1',
-    input: '.',
-    voice: 'alloy',
-    response_format: 'mp3',
-  });
-}
-
-export async function validateOpenAICompatibleSpeech(
-  baseUrl: string,
-  headers: HeadersInit,
-  body: Record<string, unknown>,
-): Promise<boolean> {
-  try {
-    const response = await fetch(buildOpenAICompatibleUrl(baseUrl, '/audio/speech'), {
-      method: 'POST',
-      headers: {
-        ...headers,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(body),
-    });
-
-    if (!response.ok) {
-      return false;
-    }
-
-    const contentType = response.headers.get('content-type')?.toLowerCase() ?? '';
-    if (contentType && !contentType.startsWith('audio/') && !contentType.startsWith('application/octet-stream')) {
-      return false;
-    }
-
-    const audioData = await response.arrayBuffer().catch(() => null);
-    return audioData instanceof ArrayBuffer && audioData.byteLength > 0;
-  } catch {
-    return false;
-  }
+  return response.arrayBuffer();
 }
