@@ -1,17 +1,24 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MSG, type ExtensionMessage } from '@shared/messages';
-import { waitForChunkComplete } from './chunk-completion';
+import { waitForChunkComplete } from './orchestrator';
 
 describe('chunk completion lifetime', () => {
   const listeners = new Set<(message: ExtensionMessage) => void>();
   beforeEach(() => {
     listeners.clear();
-    vi.stubGlobal('chrome', { runtime: { onMessage: {
-      addListener: (listener: (message: ExtensionMessage) => void) => listeners.add(listener),
-      removeListener: (listener: (message: ExtensionMessage) => void) => listeners.delete(listener),
-    } } });
+    vi.stubGlobal('chrome', {
+      runtime: {
+        onMessage: {
+          addListener: (listener: (message: ExtensionMessage) => void) => listeners.add(listener),
+          removeListener: (listener: (message: ExtensionMessage) => void) =>
+            listeners.delete(listener),
+        },
+      },
+    });
   });
-  afterEach(() => { vi.unstubAllGlobals(); });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
 
   it('cleans up both listeners on completion', async () => {
     const type = MSG.CHUNK_COMPLETE;

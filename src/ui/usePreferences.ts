@@ -1,130 +1,151 @@
 import { useCallback, useEffect, useState } from 'react';
-import { DEFAULT_SETTINGS } from '@shared/constants';
+import { DEFAULT_SETTINGS, getProviderMeta } from '@shared/constants';
 import { getProviders, getSettings, saveSettings, getProviderGroupKey } from '@shared/storage';
 import { normalizeSettings } from '@shared/settings-model';
-import type { AppSettings, ProviderConfig, Voice } from '@shared/types';
+import type { AppSettings, PlaybackState, ProviderConfig, Voice } from '@shared/types';
 import { MSG, sendMessage } from '@shared/messages';
 import type { ConfigHealth } from '../background/failover';
 
 export function usePreferences() {
-  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
-  const [providers, setProviders] = useState<ProviderConfig[]>([]);
-  const [saved, setSaved] = useState('Changes save as you make them');
+  const [state, setState] = useState({
+    settings: DEFAULT_SETTINGS,
+    providers: [] as ProviderConfig[],
+    saved: 'Changes save as you make them',
+  });
   const refresh = useCallback(async () => {
-    const [s, p] = await Promise.all([getSettings(), getProviders()]);
-    setSettings(s);
-    setProviders(p);
+    const [settings, providers] = await Promise.all([getSettings(), getProviders()]);
+    setState((s) => ({ ...s, settings, providers }));
   }, []);
   useEffect(() => {
     void refresh();
-    const handler = () => {
-      void refresh();
-    };
-    chrome.storage.onChanged.addListener(handler);
-    return () => chrome.storage.onChanged.removeListener(handler);
+    const onChange = () => void refresh();
+    chrome.storage.onChanged.addListener(onChange);
+    return () => chrome.storage.onChanged.removeListener(onChange);
   }, [refresh]);
   const update = async (partial: Partial<AppSettings>) => {
-    const next = normalizeSettings({ ...settings, ...partial });
-    setSettings(next);
+    const settings = normalizeSettings({ ...state.settings, ...partial });
+    setState((s) => ({ ...s, settings }));
     try {
-      await saveSettings(next);
-      setSaved('Saved');
+      await saveSettings(settings);
+      setState((s) => ({ ...s, saved: 'Saved' }));
     } catch {
-      setSaved("Couldn't save. Try again.");
+      setState((s) => ({ ...s, saved: "Couldn't save. Try again." }));
     }
   };
   const active =
-    providers.find((p) => getProviderGroupKey(p) === settings.activeProviderGroup) ?? null;
-  return { settings, providers, active, update, refresh, saved };
+    state.providers.find((p) => getProviderGroupKey(p) === state.settings.activeProviderGroup) ??
+    null;
+  return { ...state, active, update, refresh };
 }
+
 export function useVoices(config: ProviderConfig | null) {
-  const [voices, setVoices] = useState<Voice[]>([]);
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
-  const signature = config ? JSON.stringify(config) : '';
+  const [state, setState] = useState({ voices: [] as Voice[], error: '', loading: false });
+  const key = config ? JSON.stringify(config) : '';
   useEffect(() => {
     let live = true;
-    setVoices([]);
-    setError('');
-    if (!config) return;
-    setLoading(true);
+    if (!config) {
+      setState({ voices: [], error: '', loading: false });
+      return;
+    }
+    setState({ voices: [], error: '', loading: true });
     sendMessage<Voice[] | { error?: string }>({ type: MSG.LIST_VOICES, providerId: config.id })
-      .then((result) => {
+      .then((res) => {
         if (!live) return;
-        if (Array.isArray(result)) setVoices(result);
-        else setError(result?.error ?? 'Could not load voices.');
+        setState(
+          Array.isArray(res)
+            ? { voices: res, error: '', loading: false }
+            : { voices: [], error: res?.error ?? 'Could not load voices.', loading: false },
+        );
       })
-      .catch((e) => {
-        if (live) setError(String(e));
-      })
-      .finally(() => {
-        if (live) setLoading(false);
-      });
+      .catch((e) => live && setState({ voices: [], error: String(e), loading: false }));
     return () => {
       live = false;
     };
-    // The full config signature invalidates voices when an endpoint or model is edited.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [signature]);
-  return { voices, error, loading };
+  }, [key]);
+  return state;
 }
+
 export function useHealth() {
-  const [health, setHealth] = useState<Record<string, ConfigHealth>>({});
-  const [now, setNow] = useState(Date.now());
+  const [state, setState] = useState({
+    health: {} as Record<string, ConfigHealth>,
+    now: Date.now(),
+  });
   useEffect(() => {
     let live = true;
-    const refresh = () =>
+    const poll = () =>
       sendMessage<Record<string, ConfigHealth>>({ type: MSG.GET_PROVIDER_HEALTH })
-        .then((value) => {
-          if (live) {
-            setHealth(value ?? {});
-            setNow(Date.now());
-          }
-        })
+        .then((health) => live && setState({ health: health ?? {}, now: Date.now() }))
         .catch(() => {});
-    void refresh();
-    const timer = setInterval(refresh, 1000);
+    void poll();
+    const timer = setInterval(poll, 1000);
     return () => {
       live = false;
       clearInterval(timer);
     };
   }, []);
-  return { health, now };
+  return state;
 }
-export function readyKeyCount(
+
+export const readyKeyCount = (
   providers: ProviderConfig[],
   group: string | null,
   health: Record<string, ConfigHealth>,
-) {
-  return providers.filter(
-    (p) =>
+) =>
+  providers.filter((p) => {
+    const h = health[p.id];
+    return (
       getProviderGroupKey(p) === group &&
-      (!health[p.id] ||
-        health[p.id].status === 'healthy' ||
-        (health[p.id].status === 'cooldown' &&
-          (health[p.id].cooldownUntil ?? Infinity) <= Date.now())),
-  ).length;
-}
+      (!h ||
+        h.status === 'healthy' ||
+        (h.status === 'cooldown' && (h.cooldownUntil ?? Infinity) <= Date.now()))
+    );
+  }).length;
 
-/** Default-provider edits do not change an already bound playback session. */
-export function sessionProvider(
-  state: import('@shared/types').PlaybackState,
-  providers: ProviderConfig[],
-  fallback: ProviderConfig | null,
-): ProviderConfig | null {
-  if (state.status === 'idle' || !state.providerId) return fallback;
-  return (
-    providers.find(
-      (p) =>
-        p.id === state.configId &&
-        p.providerId === state.providerId &&
-        (!state.providerGroup || getProviderGroupKey(p) === state.providerGroup),
-    ) ??
-    providers.find((p) =>
-      state.providerGroup
-        ? getProviderGroupKey(p) === state.providerGroup
-        : p.providerId === state.providerId,
-    ) ??
-    null
-  );
+export function useSessionVoice(state: PlaybackState, controlsSession: boolean) {
+  const prefs = usePreferences();
+  const { health } = useHealth();
+  const active =
+    controlsSession && state.providerId
+      ? (prefs.providers.find(
+          (p) =>
+            p.id === state.configId &&
+            p.providerId === state.providerId &&
+            (!state.providerGroup || getProviderGroupKey(p) === state.providerGroup),
+        ) ??
+        prefs.providers.find((p) =>
+          state.providerGroup
+            ? getProviderGroupKey(p) === state.providerGroup
+            : p.providerId === state.providerId,
+        ) ??
+        null)
+      : prefs.active;
+  const providerId = (controlsSession ? state.providerId : undefined) ?? active?.providerId ?? null;
+  const group = (controlsSession && state.providerGroup) || prefs.settings.activeProviderGroup;
+  const { voices } = useVoices(active);
+  const name =
+    (controlsSession ? state.providerName : undefined) ??
+    getProviderMeta(active?.providerId)?.name ??
+    providerId;
+  const footerSummary = `${name} · ${readyKeyCount(prefs.providers, group, health)} keys ready`;
+  const voiceSpeedProps = {
+    voices,
+    voiceDisabled: !active,
+    voiceId:
+      (controlsSession ? state.voiceId : undefined) ??
+      prefs.settings.activeVoiceId ??
+      voices[0]?.id ??
+      '',
+    onVoice: (voiceId: string) =>
+      controlsSession
+        ? void sendMessage({ type: MSG.SET_VOICE, voiceId })
+        : void prefs.update({ activeVoiceId: voiceId }),
+    speed: controlsSession ? state.speed : prefs.settings.playback.defaultSpeed,
+    providerId,
+    onSpeed: (speed: number) =>
+      controlsSession
+        ? void sendMessage({ type: MSG.SET_SPEED, speed })
+        : void prefs.update({ playback: { ...prefs.settings.playback, defaultSpeed: speed } }),
+  };
+  return { ...prefs, active, providerId, voices, footerSummary, voiceSpeedProps };
 }

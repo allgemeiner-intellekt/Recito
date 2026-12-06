@@ -3,23 +3,22 @@ import { splitSentences } from '../extraction/sentence-splitter';
 import type { WereadChapter } from '../weread/reader';
 import { WereadHighlighter } from '../weread/highlighter';
 import { WereadScrubber } from '../weread/scrubber';
-import { HighlightManager } from './highlight-manager';
-import { chunkSpans } from './utils';
+import { HighlightManager, chunkSpans } from './highlight-manager';
 import { initAutoScroll, destroyAutoScroll } from './auto-scroll';
-import { initTextScrubber, destroyTextScrubber } from './text-scrubber';
+import { createTextScrubber } from './text-scrubber';
 
-interface PlaybackAnnotationCallbacks {
+interface Callbacks {
   isActive: () => boolean;
   onSeek: (chunkIndex: number) => void;
   onOutsideSelection?: (offset: number) => void;
   onInvalidated: () => void;
 }
 
-/** Own the highlights, scrolling and seek gestures for one extracted source. */
 export class PlaybackAnnotations {
   private highlighter: HighlightManager | WereadHighlighter;
-  private scrubber: WereadScrubber | null = null;
+  private disposeScrubber: () => void;
   private destroyed = false;
+  private scrollFrame = 0;
   private onScroll = () => {
     if (this.scrollFrame) return;
     this.scrollFrame = requestAnimationFrame(() => {
@@ -31,123 +30,109 @@ export class PlaybackAnnotations {
       );
     });
   };
-  private scrollFrame = 0;
 
   constructor(
     source: Element | WereadChapter,
     chunks: TextChunk[],
     settings: ResolvedHighlightSettings,
-    callbacks: PlaybackAnnotationCallbacks,
+    cb: Callbacks,
     textMap?: TextMapResult,
   ) {
     if (source instanceof Element) {
       this.highlighter = new HighlightManager(settings);
       this.highlighter.init(source, textMap);
-      initTextScrubber(this.highlighter, chunks, callbacks.onSeek, callbacks.onOutsideSelection);
+      this.disposeScrubber = createTextScrubber(
+        this.highlighter,
+        chunks,
+        cb.isActive,
+        cb.onSeek,
+        cb.onOutsideSelection,
+      );
     } else {
       this.highlighter = new WereadHighlighter(source, settings, () => {
         this.destroy();
-        callbacks.onInvalidated();
+        cb.onInvalidated();
       });
-      this.scrubber = new WereadScrubber(source, chunks, callbacks.isActive, callbacks.onSeek);
+      const scrubber = new WereadScrubber(source, chunks, cb.isActive, cb.onSeek);
+      this.disposeScrubber = () => scrubber.destroy();
     }
     if (settings.autoScroll) initAutoScroll();
     window.addEventListener('scroll', this.onScroll, { passive: true, capture: true });
   }
 
-  getFullText(): string {
-    return this.highlighter.getFullText();
-  }
+  getFullText = () => this.highlighter.getFullText();
 
-  highlightProgress(chunk: TextChunk, currentTime: number, duration: number): void {
-    // Unspaced Chinese is one whitespace-delimited "word". Estimate a
-    // character from the audio position for both DOM and WeRead rendering.
+  highlightProgress(chunk: TextChunk, currentTime: number, duration: number) {
     if (
       this.destroyed ||
       !/\p{Script=Han}/u.test(chunk.text) ||
       !Number.isFinite(currentTime) ||
       !Number.isFinite(duration) ||
       duration <= 0
-    )
+    ) {
       return;
-    let offset = Math.min(
+    }
+    let off = Math.min(
       chunk.text.length - 1,
       Math.floor(Math.max(0, currentTime / duration) * chunk.text.length),
     );
-    // DOM offsets use UTF-16; keep supplementary characters intact.
-    if (offset > 0 && /[\uDC00-\uDFFF]/.test(chunk.text[offset])) offset--;
-    const length = (chunk.text.codePointAt(offset) ?? 0) > 0xffff ? 2 : 1;
+    if (off > 0 && /[\uDC00-\uDFFF]/.test(chunk.text[off])) off--;
+    const len = (chunk.text.codePointAt(off) ?? 0) > 0xffff ? 2 : 1;
     this.highlightSentence(chunk, 0, chunk.text.length);
-    this.highlighter.highlightWord(...domSpan(chunk, offset, offset + length));
+    this.highlighter.highlightWord(...domSpan(chunk, off, off + len));
   }
 
-  highlightWord(chunk: TextChunk, word: string, wordIndex: number): void {
+  highlightWord(chunk: TextChunk, word: string, wordIndex: number) {
     if (this.destroyed) return;
-    const start = findWordPosition(chunk.text, word, wordIndex);
+    const start = findWordPos(chunk.text, word, wordIndex);
     if (start < 0) return;
-    // Do not replace the estimated Chinese character with a whole timed span.
     if (!/\p{Script=Han}/u.test(chunk.text)) {
       this.highlighter.highlightWord(...domSpan(chunk, start, start + word.length));
     }
-    const sentence = splitSentences(chunk.text).find(
-      (item) => start >= item.startOffset && start < item.endOffset,
+    const sent = splitSentences(chunk.text).find(
+      (s) => start >= s.startOffset && start < s.endOffset,
     );
-    this.highlightSentence(chunk, sentence?.startOffset ?? 0, sentence?.endOffset ?? chunk.text.length);
+    this.highlightSentence(chunk, sent?.startOffset ?? 0, sent?.endOffset ?? chunk.text.length);
     this.onScroll();
   }
 
-  private highlightSentence(chunk: TextChunk, start: number, end: number): void {
+  private highlightSentence(chunk: TextChunk, start: number, end: number) {
     const spans = chunkSpans(chunk, this.highlighter.getFullText(), start, end);
-    if (this.highlighter instanceof HighlightManager) {
+    if (this.highlighter instanceof HighlightManager)
       this.highlighter.highlightSentenceSpans(spans);
-    } else {
-      this.highlighter.highlightSentence(spans[0][0], spans[spans.length - 1][1]);
-    }
+    else this.highlighter.highlightSentence(spans[0][0], spans[spans.length - 1][1]);
   }
 
-  returnToReading(): void {
-    this.highlighter.returnToReading();
-  }
+  returnToReading = () => this.highlighter.returnToReading();
+  clearAll = () => this.highlighter.clearAll();
 
-  clearAll(): void {
-    this.highlighter.clearAll();
-  }
-
-  updateColors(settings: ResolvedHighlightSettings): void {
+  updateColors(settings: ResolvedHighlightSettings) {
     this.highlighter.updateColors(settings);
     if (settings.autoScroll) initAutoScroll();
     else destroyAutoScroll();
   }
 
-  destroy(): void {
+  destroy() {
     if (this.destroyed) return;
     this.destroyed = true;
     window.removeEventListener('scroll', this.onScroll, true);
     cancelAnimationFrame(this.scrollFrame);
-    this.scrubber?.destroy();
-    destroyTextScrubber();
+    this.disposeScrubber();
     destroyAutoScroll();
     this.highlighter.destroy();
   }
 }
 
-/** Map a [start, end) span of `chunk.text` to global DOM text offsets. */
 function domSpan(chunk: TextChunk, start: number, end: number): [number, number] {
-  const offsets = chunk.domOffsets;
-  if (!offsets || offsets.length === 0) return [chunk.startOffset + start, chunk.startOffset + end];
-  const last = offsets.length - 1;
-  const from = offsets[Math.min(Math.max(start, 0), last)];
-  const to = offsets[Math.min(Math.max(end - 1, 0), last)] + 1;
-  return [from, Math.max(from + 1, to)];
+  const offs = chunk.domOffsets;
+  if (!offs?.length) return [chunk.startOffset + start, chunk.startOffset + end];
+  const last = offs.length - 1;
+  const from = offs[Math.min(Math.max(start, 0), last)];
+  return [from, Math.max(from + 1, offs[Math.min(Math.max(end - 1, 0), last)] + 1)];
 }
 
-function findWordPosition(text: string, word: string, wordIndex: number): number {
-  const words = /\S+/g;
-  let match: RegExpExecArray | null;
-  let index = 0;
-  while ((match = words.exec(text)) !== null) {
-    if (index === wordIndex) return match.index;
-    index++;
-  }
+function findWordPos(text: string, word: string, wordIndex: number): number {
+  let i = 0;
+  for (const m of text.matchAll(/\S+/g)) if (i++ === wordIndex) return m.index!;
   return text.indexOf(word);
 }

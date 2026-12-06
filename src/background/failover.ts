@@ -1,93 +1,13 @@
 import type { ProviderConfig, Voice } from '@shared/types';
 import { ApiError } from '@shared/api-error';
-import { getProviders } from '@shared/storage';
-import { isSupportedProvider } from '@shared/provider-support';
+import { getProviders, getProviderGroupKey } from '@shared/storage';
+import { isSupportedProvider } from '@shared/constants';
 
 export interface ConfigHealth {
   status: 'healthy' | 'cooldown' | 'failed';
   lastError?: { message: string; status: number; timestamp: number };
   cooldownUntil?: number;
   failCount: number;
-}
-
-const healthMap = new Map<string, ConfigHealth>();
-
-/**
- * Cooldown durations in ms.
- *
- * Rationale:
- * - 429 (rate limit): 60s matches typical provider rate-limit reset windows.
- * - 403 (quota): 5min because quota resets are slow/manual.
- * - 5xx (server): 30s for transient server recovery.
- * - Network: 30s for transient connectivity issues.
- */
-const COOLDOWN_429 = 60_000;       // 1 minute for rate limits
-const COOLDOWN_403 = 5 * 60_000;   // 5 minutes for quota
-const COOLDOWN_5XX = 30_000;       // 30 seconds for server errors
-const COOLDOWN_NETWORK = 30_000;   // 30 seconds for network errors
-
-function getOrCreateHealth(configId: string): ConfigHealth {
-  let health = healthMap.get(configId);
-  if (!health) {
-    health = { status: 'healthy', failCount: 0 };
-    healthMap.set(configId, health);
-  }
-  // Auto-expire cooldowns
-  if (health.status === 'cooldown' && health.cooldownUntil && Date.now() >= health.cooldownUntil) {
-    health.status = 'healthy';
-    health.cooldownUntil = undefined;
-    health.failCount = 0;
-  }
-  return health;
-}
-
-export function getCooldownDuration(error: ApiError): number {
-  if (error.retryAfterMs) return error.retryAfterMs;
-  if (error.status === 429) return COOLDOWN_429;
-  if (error.status === 403) return COOLDOWN_403;
-  if (error.status >= 500) return COOLDOWN_5XX;
-  if (error.status === 0) return COOLDOWN_NETWORK; // network error
-  return COOLDOWN_5XX; // default
-}
-
-export function markFailed(configId: string, error: ApiError): void {
-  const health = getOrCreateHealth(configId);
-  health.failCount++;
-  health.lastError = { message: error.message, status: error.status, timestamp: Date.now() };
-
-  if (error.status === 401) {
-    // Permanent failure — bad key
-    health.status = 'failed';
-  } else {
-    // Transient — cooldown
-    const duration = getCooldownDuration(error);
-    health.status = 'cooldown';
-    health.cooldownUntil = Date.now() + duration;
-  }
-}
-
-export function isHealthy(configId: string): boolean {
-  return getOrCreateHealth(configId).status === 'healthy';
-}
-
-export function getHealth(configId: string): ConfigHealth {
-  return getOrCreateHealth(configId);
-}
-
-export function getAllHealth(): Record<string, ConfigHealth> {
-  // Refresh all entries (auto-expire cooldowns)
-  for (const key of healthMap.keys()) {
-    getOrCreateHealth(key);
-  }
-  return Object.fromEntries(healthMap);
-}
-
-export function clearHealth(configId: string): void {
-  healthMap.delete(configId);
-}
-
-export function resetAllHealth(): void {
-  healthMap.clear();
 }
 
 export interface PlaybackSession {
@@ -97,37 +17,50 @@ export interface PlaybackSession {
   generation: number;
 }
 
-/**
- * Find the next healthy candidate config that is compatible with the current session.
- * Returns null if no candidates are available.
- */
+const healthMap = new Map<string, ConfigHealth>();
+
+function refresh(id: string): ConfigHealth {
+  let h = healthMap.get(id);
+  if (!h) healthMap.set(id, (h = { status: 'healthy', failCount: 0 }));
+  if (h.status === 'cooldown' && h.cooldownUntil && Date.now() >= h.cooldownUntil) {
+    Object.assign(h, { status: 'healthy', cooldownUntil: undefined, failCount: 0 });
+  }
+  return h;
+}
+
+export const getCooldownDuration = (e: ApiError) =>
+  e.retryAfterMs ?? (e.status === 429 ? 60_000 : e.status === 403 ? 300_000 : 30_000);
+
+export function markFailed(id: string, err: ApiError): void {
+  const h = refresh(id);
+  h.failCount++;
+  h.lastError = { message: err.message, status: err.status, timestamp: Date.now() };
+  h.status = err.status === 401 ? 'failed' : 'cooldown';
+  h.cooldownUntil = err.status === 401 ? undefined : Date.now() + getCooldownDuration(err);
+}
+
+export const isHealthy = (id: string) => refresh(id).status === 'healthy';
+export const getHealth = (id: string) => refresh(id);
+export const clearHealth = (id: string) => void healthMap.delete(id);
+export const resetAllHealth = () => healthMap.clear();
+export function getAllHealth(): Record<string, ConfigHealth> {
+  for (const id of healthMap.keys()) refresh(id);
+  return Object.fromEntries(healthMap);
+}
+
 export async function getNextCandidate(
   session: PlaybackSession,
-  failedConfigId: string,
+  failedId: string,
 ): Promise<ProviderConfig | null> {
-  const allConfigs = await getProviders();
-
-  // Filter to same provider type (and same baseUrl for custom)
-  const candidates = allConfigs.filter((c) => {
-    if (!isSupportedProvider(c.providerId)) return false;
-    if (c.id === failedConfigId) return false;
-    if (c.providerId !== session.providerId) return false;
-    // For custom providers, must share the same base URL
-    if (c.providerId === 'custom') {
-      const normalize = (url?: string) => (url || '').trim().replace(/\/+$/, '');
-      if (normalize(c.baseUrl) !== normalize(session.config.baseUrl)) return false;
-    }
-    return true;
-  });
-
-  for (const candidate of candidates) {
-    const health = getOrCreateHealth(candidate.id);
-    if (health.status === 'failed' || (health.status === 'cooldown' && health.cooldownUntil && Date.now() < health.cooldownUntil)) {
-      continue;
-    }
-
-    return candidate;
-  }
-
-  return null;
+  if (!isSupportedProvider(session.providerId)) return null;
+  const group = getProviderGroupKey(session.config);
+  return (
+    (await getProviders()).find(
+      (c) =>
+        c.id !== failedId &&
+        isSupportedProvider(c.providerId) &&
+        getProviderGroupKey(c) === group &&
+        isHealthy(c.id),
+    ) ?? null
+  );
 }

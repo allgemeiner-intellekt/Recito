@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isOfficialMimoEndpoint, normalizeMimoConfig, resolveMimoModel } from './mimo-config';
+import { isOfficialMimoEndpoint, normalizeMimoConfig, resolveMimoModel } from './constants';
 
 describe('MiMo endpoint migration boundary', () => {
   it.each([undefined, '', ' https://api.xiaomimimo.com/v1/ ', 'https://API.XIAOMIMIMO.COM:443/v1'])(

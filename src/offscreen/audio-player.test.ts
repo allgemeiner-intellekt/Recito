@@ -215,4 +215,27 @@ describe('AudioPlayer', () => {
     );
     expect(ctx.sources[1].start).toHaveBeenCalledWith(10);
   });
+
+  it('ignores stale stop commands carrying an older attemptId', async () => {
+    await player.play(data, 0, 2);
+    player.stop(1);
+    expect(ctx.sources[0].stop).not.toHaveBeenCalled();
+    player.stop(2);
+    expect(ctx.sources[0].stop).toHaveBeenCalledOnce();
+  });
+
+  it('accepts lower attemptIds after a service worker restart and ignores retired workers', async () => {
+    await player.play(data, 0, 5, 'worker-1');
+    await player.play(data, 0, 1, 'worker-2');
+    expect(ctx.sources).toHaveLength(2);
+    player.stop(99, 'worker-1');
+    expect(ctx.sources[1].stop).not.toHaveBeenCalled();
+    ctx.sources[1].end();
+    expect(sendMessage).toHaveBeenLastCalledWith({
+      type: MSG.CHUNK_COMPLETE,
+      chunkIndex: 0,
+      attemptId: 1,
+      workerId: 'worker-2',
+    });
+  });
 });

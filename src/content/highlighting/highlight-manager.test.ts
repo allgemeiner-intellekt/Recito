@@ -8,8 +8,12 @@ vi.mock('./auto-scroll', () => ({ scrollToHighlight: vi.fn() }));
 it('follows the spoken word even when only the sentence is marked', () => {
   document.body.innerHTML = '<article>A sentence to read.</article>';
   const manager = new HighlightManager({
-    style: 'sentence', wordEnabled: false, sentenceEnabled: true, autoScroll: true,
-    wordColor: 'blue', sentenceColor: 'lightblue',
+    style: 'sentence',
+    wordEnabled: false,
+    sentenceEnabled: true,
+    autoScroll: true,
+    wordColor: 'blue',
+    sentenceColor: 'lightblue',
   });
   manager.init(document.querySelector('article')!);
   manager.highlightWord(2, 10);

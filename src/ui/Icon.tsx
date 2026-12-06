@@ -1,4 +1,5 @@
 import React from 'react';
+
 const icons: Record<string, string> = {
   play: '<path class="f" d="M7 4.2v11.6a.6.6 0 0 0 .92.5l8.9-5.8a.6.6 0 0 0 0-1L7.92 3.7A.6.6 0 0 0 7 4.2z"/>',
   pause:
@@ -18,13 +19,9 @@ const icons: Record<string, string> = {
   circleplay: '<circle cx="10" cy="10" r="7"/><path class="f" d="M8.5 7.2v5.6l4.3-2.8z"/>',
   kbd: '<rect x="2.5" y="5" width="15" height="10" rx="2"/><path d="M6 8.7h.1M9 8.7h.1M12 8.7h.1M14.5 8.7h.1M7 11.8h6"/>',
   data: '<path d="M10 3.5v8.5M6.5 8.5L10 12l3.5-3.5M4 15.5h12"/>',
-  ext: '<path d="M8.5 5H5v10h10v-3.5M11.5 4.5h4v4M15.5 4.5l-6.5 6.5"/>',
-  vol: '<path d="M3.5 8v4h3l4 3.5v-11l-4 3.5z"/><path d="M13.5 7.5a3.6 3.6 0 0 1 0 5"/>',
-  retry: '<path d="M15.5 10a5.5 5.5 0 1 1-1.7-4M15.5 3.8V7h-3.2"/>',
   eye: '<path d="M2.5 10s2.7-5 7.5-5 7.5 5 7.5 5-2.7 5-7.5 5-7.5-5-7.5-5z"/><circle cx="10" cy="10" r="2.2"/>',
-  down: '<path d="M10 4v11M5.5 10.5L10 15l4.5-4.5"/>',
-  logo: '<rect class="f" width="20" height="20" rx="5" style="fill:#1e1b17"/><rect x="3.5" y="11.2" width="13" height="4.6" rx="1" style="fill:#93c8f4;stroke:none"/><path d="M7 14.5v-9h3.4a2.6 2.6 0 0 1 0 5.2H7M10.4 10.7l2.9 3.8" style="stroke:#faf7f2;stroke-width:1.9"/>',
 };
+
 export function Icon({ name, size = 20 }: { name: string; size?: number }) {
   return (
     <svg

@@ -1,22 +1,28 @@
+import { useEffect } from 'react';
+import { getSettings } from './storage';
+import { normalizeSettings } from './settings-model';
 import type { InkColor, ThemeMode } from './types';
 
-export function resolveTheme(mode: ThemeMode): 'light' | 'dark' {
-  if (mode === 'system') {
-    if (typeof window === 'undefined') return 'dark';
-    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-  }
-  return mode;
+export function applyTheme(
+  mode: ThemeMode,
+  ink: InkColor,
+  target = document.documentElement,
+): void {
+  target.dataset.theme = mode;
+  target.dataset.ink = ink;
+  if (target === document.documentElement) document.body.style.opacity = '1';
 }
 
-export function applyTheme(mode: ThemeMode, ink: InkColor): void {
-  document.documentElement.dataset.theme = resolveTheme(mode);
-  document.documentElement.dataset.ink = ink;
-  document.body.style.opacity = '1';
-}
-
-export function watchTheme(mode: ThemeMode, callback: () => void): () => void {
-  if (mode !== 'system' || typeof window === 'undefined') return () => {};
-  const mql = window.matchMedia('(prefers-color-scheme: dark)');
-  mql.addEventListener('change', callback);
-  return () => mql.removeEventListener('change', callback);
+export function useTheme(): void {
+  useEffect(() => {
+    void getSettings().then((s) => applyTheme(s.theme, s.ink));
+    const onChange = (changes: Record<string, chrome.storage.StorageChange>) => {
+      if (changes['ir-settings']?.newValue) {
+        const s = normalizeSettings(changes['ir-settings'].newValue);
+        applyTheme(s.theme, s.ink);
+      }
+    };
+    chrome.storage.onChanged.addListener(onChange);
+    return () => chrome.storage.onChanged.removeListener(onChange);
+  }, []);
 }

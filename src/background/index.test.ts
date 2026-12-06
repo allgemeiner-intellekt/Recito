@@ -1,10 +1,8 @@
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
-vi.mock('./offscreen-manager', () => ({
-  ensureOffscreenDocument: vi.fn().mockResolvedValue(undefined),
-}));
 vi.mock('./message-router', () => ({ routeMessage: vi.fn() }));
 vi.mock('./playback-state', () => ({
+  connectPopup: vi.fn(),
   playbackState: { onStateChange: vi.fn(), getStatus: () => 'idle' },
 }));
 vi.mock('@shared/storage', () => ({
@@ -22,6 +20,7 @@ vi.mock('./orchestrator', () => ({
   skipBackward: vi.fn(),
   getActiveTab: vi.fn(),
   ensureContentScript: vi.fn(),
+  ensureOffscreenDocument: vi.fn().mockResolvedValue(undefined),
 }));
 
 let ids: Set<string>;

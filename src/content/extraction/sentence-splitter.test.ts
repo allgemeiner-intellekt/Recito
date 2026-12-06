@@ -1,89 +1,40 @@
-import { describe, it, expect } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { splitSentences, splitSentenceStrings } from './sentence-splitter';
 
-describe('splitSentenceStrings', () => {
-  it('splits basic English sentences', () => {
-    expect(splitSentenceStrings('Hello world. How are you? Fine!')).toEqual([
-      'Hello world.',
-      'How are you?',
-      'Fine!',
+describe('sentence-splitter', () => {
+  it.each([
+    ['Hello world. How are you? Fine!', ['Hello world.', 'How are you?', 'Fine!']],
+    ['Dr. Smith arrived. He was early.', ['Dr. Smith arrived.', 'He was early.']],
+    [
+      'U.S. Rep. Jimmy Gomez resigned. He was elected in 2017.',
+      ['U.S. Rep. Jimmy Gomez resigned.', 'He was elected in 2017.'],
+    ],
+    [
+      'The paper by Franklin S. Cooper mattered. It still does.',
+      ['The paper by Franklin S. Cooper mattered.', 'It still does.'],
+    ],
+    ['The price is 3.14 dollars. That is cheap.', ['The price is 3.14 dollars.', 'That is cheap.']],
+    ['Wait... What happened? Nothing.', ['Wait... What happened?', 'Nothing.']],
+    ['First line\nsecond line continues.', ['First line\nsecond line continues.']],
+    ['We met Dr.\nSmith today.', ['We met Dr.\nSmith today.']],
+    ['He asked ("Ready?")\nthen we left.', ['He asked ("Ready?")', 'then we left.']],
+    ['She shouted {Wait!}\nthen left.', ['She shouted {Wait!}', 'then left.']],
+    ['He said ("Wait...")\nthen left.', ['He said ("Wait...")\nthen left.']],
+    ['First sentence.\nsecond sentence.', ['First sentence.', 'second sentence.']],
+    ['这是中文。第二句话。', ['这是中文。', '第二句话。']],
+    ['你好吗？我很好！谢谢。', ['你好吗？', '我很好！', '谢谢。']],
+    ['This is English. 这是中文。第二句话。', ['This is English.', '这是中文。', '第二句话。']],
+    ['价格是3.14元。真便宜。', ['价格是3.14元。', '真便宜。']],
+    ['Dr. Smith arrived。他来了。', ['Dr. Smith arrived。', '他来了。']],
+    ['नमस्ते दुनिया। आप कैसे हैं?', ['नमस्ते दुनिया।', 'आप कैसे हैं?']],
+  ])('splits %j', (input, expected) => {
+    expect(splitSentenceStrings(input)).toEqual(expected);
+  });
+
+  it('returns exact character offsets for CJK sentences', () => {
+    expect(splitSentences('你好。世界。')).toEqual([
+      { text: '你好。', startOffset: 0, endOffset: 3 },
+      { text: '世界。', startOffset: 3, endOffset: 6 },
     ]);
-  });
-
-  it('handles abbreviations', () => {
-    expect(splitSentenceStrings('Dr. Smith arrived. He was early.')).toEqual([
-      'Dr. Smith arrived.',
-      'He was early.',
-    ]);
-  });
-
-  it('keeps initials and political titles inside the sentence', () => {
-    expect(splitSentenceStrings('U.S. Rep. Jimmy Gomez resigned. He was elected in 2017.')).toEqual([
-      'U.S. Rep. Jimmy Gomez resigned.',
-      'He was elected in 2017.',
-    ]);
-    expect(splitSentenceStrings('The paper by Franklin S. Cooper mattered. It still does.')).toEqual([
-      'The paper by Franklin S. Cooper mattered.',
-      'It still does.',
-    ]);
-  });
-
-  it('handles decimals', () => {
-    expect(splitSentenceStrings('The price is 3.14 dollars. That is cheap.')).toEqual([
-      'The price is 3.14 dollars.',
-      'That is cheap.',
-    ]);
-  });
-
-  it('handles ellipsis', () => {
-    expect(splitSentenceStrings('Wait... What happened? Nothing.')).toEqual([
-      'Wait... What happened?',
-      'Nothing.',
-    ]);
-  });
-
-  it('splits sentences separated by newlines even if the next line starts lowercase', () => {
-    expect(splitSentenceStrings('First sentence.\nsecond sentence.')).toEqual([
-      'First sentence.',
-      'second sentence.',
-    ]);
-  });
-});
-
-describe('East Asian sentence splitting', () => {
-  it('splits Chinese sentences on 。', () => {
-    const result = splitSentenceStrings('这是中文。第二句话。');
-    expect(result).toEqual(['这是中文。', '第二句话。']);
-  });
-
-  it('splits on fullwidth ! and ?', () => {
-    const result = splitSentenceStrings('你好吗？我很好！谢谢。');
-    expect(result).toEqual(['你好吗？', '我很好！', '谢谢。']);
-  });
-
-  it('handles mixed English and CJK', () => {
-    const result = splitSentenceStrings('This is English. 这是中文。第二句话。');
-    expect(result).toEqual(['This is English.', '这是中文。', '第二句话。']);
-  });
-
-  it('does not split CJK decimals', () => {
-    const result = splitSentenceStrings('价格是3.14元。真便宜。');
-    expect(result).toEqual(['价格是3.14元。', '真便宜。']);
-  });
-
-  it('handles abbreviation followed by CJK', () => {
-    const result = splitSentenceStrings('Dr. Smith arrived。他来了。');
-    expect(result).toEqual(['Dr. Smith arrived。', '他来了。']);
-  });
-});
-
-describe('splitSentences (with offsets)', () => {
-  it('returns correct offsets for CJK', () => {
-    const result = splitSentences('你好。世界。');
-    expect(result).toHaveLength(2);
-    expect(result[0].text).toBe('你好。');
-    expect(result[1].text).toBe('世界。');
-    expect(result[0].startOffset).toBe(0);
-    expect(result[1].startOffset).toBe(3);
   });
 });

@@ -10,234 +10,77 @@ import {
 } from './failover';
 import { ApiError } from '@shared/api-error';
 
-// Cooldown durations must match the module constants
-const COOLDOWN_429 = 60_000;
-const COOLDOWN_403 = 5 * 60_000;
-const COOLDOWN_5XX = 30_000;
-const COOLDOWN_NETWORK = 30_000;
-
 describe('failover', () => {
   beforeEach(() => {
     resetAllHealth();
     vi.useRealTimers();
   });
 
-  describe('getCooldownDuration', () => {
-    it('returns COOLDOWN_429 (60s) for 429 status', () => {
-      const err = new ApiError('rate limited', 429, 'mimo', true);
-      expect(getCooldownDuration(err)).toBe(COOLDOWN_429);
-    });
-
-    it('returns COOLDOWN_403 (5min) for 403 status', () => {
-      const err = new ApiError('forbidden', 403, 'mimo', true);
-      expect(getCooldownDuration(err)).toBe(COOLDOWN_403);
-    });
-
-    it('returns COOLDOWN_5XX (30s) for 5xx status', () => {
-      const err = new ApiError('server error', 500, 'mimo', true);
-      expect(getCooldownDuration(err)).toBe(COOLDOWN_5XX);
-    });
-
-    it('returns COOLDOWN_NETWORK (30s) for network error (status 0)', () => {
-      const err = new ApiError('network error', 0, 'mimo', true);
-      expect(getCooldownDuration(err)).toBe(COOLDOWN_NETWORK);
-    });
-
-    it('prefers retryAfterMs when present', () => {
-      const err = new ApiError('rate limited', 429, 'mimo', true, 120_000);
-      expect(getCooldownDuration(err)).toBe(120_000);
-    });
-  });
-
-  describe('markFailed', () => {
-    it('sets status to cooldown with correct duration for 429', () => {
+  it.each([
+    [429, undefined, 60_000],
+    [403, undefined, 300_000],
+    [500, undefined, 30_000],
+    [0, undefined, 30_000],
+    [429, 120_000, 120_000],
+  ] as const)(
+    'computes cooldown for status %s (retryAfter=%s) as %s ms',
+    (status, retryAfter, expected) => {
       vi.useFakeTimers();
       const now = Date.now();
       vi.setSystemTime(now);
-
-      markFailed('config-1', new ApiError('rate limited', 429, 'mimo', true));
-
-      const health = getHealth('config-1');
-      expect(health.status).toBe('cooldown');
-      expect(health.cooldownUntil).toBe(now + COOLDOWN_429);
-      expect(health.failCount).toBe(1);
-    });
-
-    it('sets status to cooldown with correct duration for 403', () => {
-      vi.useFakeTimers();
-      const now = Date.now();
-      vi.setSystemTime(now);
-
-      markFailed('config-1', new ApiError('forbidden', 403, 'mimo', true));
-
-      const health = getHealth('config-1');
-      expect(health.status).toBe('cooldown');
-      expect(health.cooldownUntil).toBe(now + COOLDOWN_403);
-    });
-
-    it('sets status to cooldown with correct duration for 5xx', () => {
-      vi.useFakeTimers();
-      const now = Date.now();
-      vi.setSystemTime(now);
-
-      markFailed('config-1', new ApiError('server error', 500, 'mimo', true));
-
-      const health = getHealth('config-1');
-      expect(health.status).toBe('cooldown');
-      expect(health.cooldownUntil).toBe(now + COOLDOWN_5XX);
-    });
-
-    it('sets status to cooldown with correct duration for network error', () => {
-      vi.useFakeTimers();
-      const now = Date.now();
-      vi.setSystemTime(now);
-
-      markFailed('config-1', new ApiError('network error', 0, 'mimo', true));
-
-      const health = getHealth('config-1');
-      expect(health.status).toBe('cooldown');
-      expect(health.cooldownUntil).toBe(now + COOLDOWN_NETWORK);
-    });
-
-    it('sets status to failed (permanent) for 401', () => {
-      markFailed('config-1', new ApiError('unauthorized', 401, 'mimo', false));
-
-      const health = getHealth('config-1');
-      expect(health.status).toBe('failed');
-      expect(health.cooldownUntil).toBeUndefined();
-    });
-
-    it('increments failCount on each failure', () => {
-      markFailed('config-1', new ApiError('err1', 500, 'mimo', true));
-      markFailed('config-1', new ApiError('err2', 500, 'mimo', true));
-
-      expect(getHealth('config-1').failCount).toBe(2);
-    });
-
-    it('records lastError with message, status, and timestamp', () => {
-      vi.useFakeTimers();
-      const now = Date.now();
-      vi.setSystemTime(now);
-
-      markFailed('config-1', new ApiError('oops', 429, 'mimo', true));
-
-      const health = getHealth('config-1');
-      expect(health.lastError).toEqual({
-        message: 'oops',
-        status: 429,
-        timestamp: now,
+      const err = new ApiError('err', status, 'mimo', true, retryAfter);
+      expect(getCooldownDuration(err)).toBe(expected);
+      markFailed('config-1', err);
+      expect(getHealth('config-1')).toMatchObject({
+        status: 'cooldown',
+        cooldownUntil: now + expected,
+        failCount: 1,
+        lastError: { message: 'err', status, timestamp: now },
       });
+    },
+  );
+
+  it('marks 401 as permanently failed and increments failCount across failures', () => {
+    markFailed('bad-key', new ApiError('unauthorized', 401, 'mimo', false));
+    expect(getHealth('bad-key')).toMatchObject({ status: 'failed', cooldownUntil: undefined });
+    expect(isHealthy('bad-key')).toBe(false);
+
+    markFailed('flaky', new ApiError('err1', 500, 'mimo', true));
+    markFailed('flaky', new ApiError('err2', 500, 'mimo', true));
+    markFailed('flaky', new ApiError('err3', 500, 'mimo', true));
+    expect(getHealth('flaky').failCount).toBe(3);
+    expect(isHealthy('flaky')).toBe(false);
+  });
+
+  it('auto-expires cooldowns, resets failCount/cooldownUntil, and tracks unknown configs as healthy', () => {
+    vi.useFakeTimers();
+    expect(isHealthy('unknown')).toBe(true);
+    markFailed('c1', new ApiError('rate limited', 429, 'mimo', true));
+    expect(isHealthy('c1')).toBe(false);
+    vi.advanceTimersByTime(60_001);
+    expect(isHealthy('c1')).toBe(true);
+    expect(getHealth('c1')).toMatchObject({
+      status: 'healthy',
+      failCount: 0,
+      cooldownUntil: undefined,
     });
   });
 
-  describe('isHealthy', () => {
-    it('returns true for a config with no recorded failures', () => {
-      expect(isHealthy('unknown-config')).toBe(true);
-    });
+  it('lists, clears, and resets health records while expiring stale cooldowns', () => {
+    vi.useFakeTimers();
+    markFailed('a', new ApiError('err', 500, 'mimo', true));
+    markFailed('b', new ApiError('err', 429, 'mimo', true));
+    expect(getAllHealth()).toMatchObject({ a: { status: 'cooldown' }, b: { status: 'cooldown' } });
 
-    it('returns false during cooldown', () => {
-      vi.useFakeTimers();
-      markFailed('config-1', new ApiError('rate limited', 429, 'mimo', true));
-      expect(isHealthy('config-1')).toBe(false);
-    });
+    vi.advanceTimersByTime(30_001);
+    expect(getAllHealth().a.status).toBe('healthy');
 
-    it('returns true after cooldown expires', () => {
-      vi.useFakeTimers();
+    clearHealth('b');
+    expect(isHealthy('b')).toBe(true);
 
-      markFailed('config-1', new ApiError('rate limited', 429, 'mimo', true));
-      expect(isHealthy('config-1')).toBe(false);
-
-      // Advance past the cooldown
-      vi.advanceTimersByTime(COOLDOWN_429 + 1);
-      expect(isHealthy('config-1')).toBe(true);
-    });
-
-    it('returns false after permanent failure (401)', () => {
-      markFailed('config-1', new ApiError('unauthorized', 401, 'mimo', false));
-      expect(isHealthy('config-1')).toBe(false);
-    });
-
-    it('returns false after multiple consecutive failures', () => {
-      // Multiple transient failures keep the config in cooldown
-      markFailed('config-1', new ApiError('err1', 500, 'mimo', true));
-      markFailed('config-1', new ApiError('err2', 500, 'mimo', true));
-      markFailed('config-1', new ApiError('err3', 500, 'mimo', true));
-
-      expect(isHealthy('config-1')).toBe(false);
-    });
-  });
-
-  describe('cooldown auto-expiry', () => {
-    it('resets failCount when cooldown expires', () => {
-      vi.useFakeTimers();
-
-      markFailed('config-1', new ApiError('err', 500, 'mimo', true));
-      expect(getHealth('config-1').failCount).toBe(1);
-
-      vi.advanceTimersByTime(COOLDOWN_5XX + 1);
-      const health = getHealth('config-1');
-      expect(health.status).toBe('healthy');
-      expect(health.failCount).toBe(0);
-    });
-
-    it('clears cooldownUntil when cooldown expires', () => {
-      vi.useFakeTimers();
-
-      markFailed('config-1', new ApiError('err', 500, 'mimo', true));
-      expect(getHealth('config-1').cooldownUntil).toBeDefined();
-
-      vi.advanceTimersByTime(COOLDOWN_5XX + 1);
-      expect(getHealth('config-1').cooldownUntil).toBeUndefined();
-    });
-  });
-
-  describe('getAllHealth', () => {
-    it('returns health records for all tracked configs', () => {
-      markFailed('config-a', new ApiError('err', 500, 'mimo', true));
-      markFailed('config-b', new ApiError('err', 429, 'mimo', true));
-
-      const all = getAllHealth();
-      expect(Object.keys(all)).toEqual(expect.arrayContaining(['config-a', 'config-b']));
-      expect(all['config-a'].status).toBe('cooldown');
-      expect(all['config-b'].status).toBe('cooldown');
-    });
-
-    it('auto-expires cooldowns when called', () => {
-      vi.useFakeTimers();
-
-      markFailed('config-a', new ApiError('err', 500, 'mimo', true));
-      vi.advanceTimersByTime(COOLDOWN_5XX + 1);
-
-      const all = getAllHealth();
-      expect(all['config-a'].status).toBe('healthy');
-    });
-  });
-
-  describe('clearHealth', () => {
-    it('removes a specific config from health tracking', () => {
-      markFailed('config-1', new ApiError('err', 500, 'mimo', true));
-      expect(isHealthy('config-1')).toBe(false);
-
-      clearHealth('config-1');
-      // After clearing, the config should start fresh (healthy)
-      expect(isHealthy('config-1')).toBe(true);
-    });
-  });
-
-  describe('resetAllHealth', () => {
-    it('clears all health records', () => {
-      markFailed('config-1', new ApiError('err', 500, 'mimo', true));
-      markFailed('config-2', new ApiError('err', 429, 'mimo', true));
-
-      resetAllHealth();
-
-      expect(isHealthy('config-1')).toBe(true);
-      expect(isHealthy('config-2')).toBe(true);
-      // After resetAllHealth + isHealthy calls, entries are re-created as healthy
-      const allHealth = getAllHealth();
-      expect(Object.keys(allHealth).sort()).toEqual(['config-1', 'config-2']);
-      expect(allHealth['config-1'].status).toBe('healthy');
-      expect(allHealth['config-2'].status).toBe('healthy');
-    });
+    markFailed('a', new ApiError('err', 500, 'mimo', true));
+    resetAllHealth();
+    expect(isHealthy('a')).toBe(true);
+    expect(getAllHealth().a.status).toBe('healthy');
   });
 });

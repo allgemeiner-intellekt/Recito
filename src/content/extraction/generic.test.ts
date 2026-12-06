@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Readability } from '@mozilla/readability';
 import { extractContent } from './extractor';
 
-const passage = '本专辑叫哲学入门，想告诉大家怎么从完全不懂哲学，或者对哲学抱有很大偏见——这偏见不是主动获取的，而是高中和社会上庸俗的传媒舆论塑造的传统形象所固化的——去除这种错误的理解，重新认识到哲学对自己生活的价值和意义。';
+const passage =
+  '本专辑叫哲学入门，想告诉大家怎么从完全不懂哲学，或者对哲学抱有很大偏见——这偏见不是主动获取的，而是高中和社会上庸俗的传媒舆论塑造的传统形象所固化的——去除这种错误的理解，重新认识到哲学对自己生活的价值和意义。';
 
 afterEach(() => {
   document.body.innerHTML = '';
@@ -28,14 +29,24 @@ describe('Chinese article extraction', () => {
     expect(result?.wordCount).toBeGreaterThan(30);
   });
 
+  it('prefers higher-priority heuristic selectors regardless of DOM order', () => {
+    vi.spyOn(Readability.prototype, 'parse').mockReturnValue(null);
+    const body =
+      'This article explains how people learn to read and think about the world. '.repeat(8);
+    document.body.innerHTML = `<div data-article-body><p>${body}</p></div><div class="mw-parser-output"><p>${body}</p></div>`;
+    expect(extractContent()?.sourceElement).toBe(document.querySelector('.mw-parser-output'));
+  });
+
   it('still extracts English articles', () => {
-    const english = 'This article explains how people learn to read and think about the world. '.repeat(10);
+    const english =
+      'This article explains how people learn to read and think about the world. '.repeat(10);
     document.body.innerHTML = `<article><p>${english}</p></article>`;
     expect(extractContent()?.textContent).toContain(english.trim());
   });
 
   it.each(['返回笔记库 我的阅读', 'Home Sign in', '，。！？'.repeat(200)])(
-    'rejects insufficient prose: %s', (text) => {
+    'rejects insufficient prose: %s',
+    (text) => {
       document.body.innerHTML = `<article><p>${text}</p></article>`;
       expect(extractContent()).toBeNull();
     },
@@ -44,7 +55,10 @@ describe('Chinese article extraction', () => {
 
 describe('block extraction', () => {
   const prose = (n: number) =>
-    Array.from({ length: n }, (_, i) => `Sentence number ${i + 1} explains how markets price new technology.`).join(' ');
+    Array.from(
+      { length: n },
+      (_, i) => `Sentence number ${i + 1} explains how markets price new technology.`,
+    ).join(' ');
 
   it('reads Readability content as separate blocks, without page chrome', () => {
     document.body.innerHTML =
@@ -81,8 +95,7 @@ describe('block extraction', () => {
       }
       return article;
     });
-    document.body.innerHTML =
-      `<div><h1>Rebuilt</h1><p>${prose(6)}</p><div class="share-buttons"><a href="#">Share</a> <a href="#">Tweet</a></div></div>`;
+    document.body.innerHTML = `<div><h1>Rebuilt</h1><p>${prose(6)}</p><div class="share-buttons"><a href="#">Share</a> <a href="#">Tweet</a></div></div>`;
     const result = extractContent();
     expect(result?.textContent).toContain('Sentence number 6 ');
     expect(result?.textContent).not.toContain('Tweet');
@@ -106,4 +119,3 @@ describe('block extraction', () => {
     }
   });
 });
-

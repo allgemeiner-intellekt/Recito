@@ -20,13 +20,21 @@ beforeEach(() => {
   window.history.replaceState({}, '', '/web/reader/chapter-a');
   document.body.innerHTML = `<div id="preRenderContainer"><style>ignored</style><div class="chapterTitle">标题</div><p data-y="0">前文</p><p data-y="60">后段</p></div>
     <div class="readerChapterContent"><div class="chapterTitle">本章</div><div class="renderTargetContainer"><div class="wr_canvasContainer"><canvas></canvas></div></div></div>`;
-  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function(this: Element) {
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
     const live = this.classList.contains('renderTargetContainer');
-    return { left: live ? 10 : 0, top: live ? 100 : 0, width: Number((this as HTMLElement).dataset.width ?? 798), height: 90 } as DOMRect;
+    return {
+      left: live ? 10 : 0,
+      top: live ? 100 : 0,
+      width: Number((this as HTMLElement).dataset.width ?? 798),
+      height: 90,
+    } as DOMRect;
   });
   rangeRect.mockClear();
   rangeRect.mockImplementation(measureRangeRect);
-  Object.defineProperty(Range.prototype, 'getBoundingClientRect', { configurable: true, value: rangeRect });
+  Object.defineProperty(Range.prototype, 'getBoundingClientRect', {
+    configurable: true,
+    value: rangeRect,
+  });
   dispose = installWereadCapture();
 });
 
@@ -35,12 +43,15 @@ afterEach(() => {
   manager = undefined;
   dispose();
   vi.restoreAllMocks();
-  if (originalRangeRect) Object.defineProperty(Range.prototype, 'getBoundingClientRect', originalRangeRect);
+  if (originalRangeRect)
+    Object.defineProperty(Range.prototype, 'getBoundingClientRect', originalRangeRect);
   else Reflect.deleteProperty(Range.prototype, 'getBoundingClientRect');
   destroyAutoScroll();
 });
 
-function capture() { document.querySelector('#preRenderContainer')!.getBoundingClientRect(); }
+function capture() {
+  document.querySelector('#preRenderContainer')!.getBoundingClientRect();
+}
 
 describe('WeRead chapter reading', () => {
   it('retains the entire chapter before its temporary DOM is removed, including the virtualized tail', async () => {
@@ -54,7 +65,8 @@ describe('WeRead chapter reading', () => {
   });
 
   it('captures once per layout, passes unrelated measurements through, and recaptures changed text', async () => {
-    capture(); capture();
+    capture();
+    capture();
     document.querySelector('.chapterTitle')!.getBoundingClientRect();
     expect(rangeRect).toHaveBeenCalledTimes(4);
     const temporary = document.querySelector('#preRenderContainer')!;
@@ -91,20 +103,25 @@ describe('WeRead chapter reading', () => {
     expect(rangeRect).toHaveBeenCalledTimes(8);
   });
 
-  it.each(['empty', 'failed'])('discards the previous snapshot when the next capture is %s', async (failure) => {
-    capture();
-    if (failure === 'empty') document.querySelector('#preRenderContainer')!.replaceChildren();
-    else {
-      document.querySelector('#preRenderContainer p')!.textContent = '新文';
-      rangeRect.mockImplementation(() => { throw new Error('Layout unavailable'); });
-    }
-    expect(capture).not.toThrow();
-    await expect(extractWeread()).rejects.toThrow('完整排版');
-    rangeRect.mockImplementation(measureRangeRect);
-    document.querySelector('#preRenderContainer')!.textContent = '新章';
-    capture();
-    expect((await extractWeread()).text).toBe('新章');
-  });
+  it.each(['empty', 'failed'])(
+    'discards the previous snapshot when the next capture is %s',
+    async (failure) => {
+      capture();
+      if (failure === 'empty') document.querySelector('#preRenderContainer')!.replaceChildren();
+      else {
+        document.querySelector('#preRenderContainer p')!.textContent = '新文';
+        rangeRect.mockImplementation(() => {
+          throw new Error('Layout unavailable');
+        });
+      }
+      expect(capture).not.toThrow();
+      await expect(extractWeread()).rejects.toThrow('完整排版');
+      rangeRect.mockImplementation(measureRangeRect);
+      document.querySelector('#preRenderContainer')!.textContent = '新章';
+      capture();
+      expect((await extractWeread()).text).toBe('新章');
+    },
+  );
 
   it('recaptures a reused temporary element after another element supplied the latest snapshot', async () => {
     const original = document.querySelector('#preRenderContainer')!;
@@ -123,19 +140,20 @@ describe('WeRead chapter reading', () => {
     capture();
     const chapter = await extractWeread();
     expect(chapter.runs[1]).toMatchObject({ text: '😀', startOffset: 1, endOffset: 3 });
-    for (const run of chapter.runs) expect(chapter.text.slice(run.startOffset, run.endOffset)).toBe(run.text);
+    for (const run of chapter.runs)
+      expect(chapter.text.slice(run.startOffset, run.endOffset)).toBe(run.text);
   });
 
   it('retains collapsed inline spaces after English punctuation', async () => {
     document.querySelector('#preRenderContainer p')!.textContent = 'day, he';
-    rangeRect.mockImplementation(function(this: Range) {
+    rangeRect.mockImplementation(function (this: Range) {
       const rect = measureRangeRect.call(this);
-      return this.toString() === ' ' ? { ...rect, width: 0 } as DOMRect : rect;
+      return this.toString() === ' ' ? ({ ...rect, width: 0 } as DOMRect) : rect;
     });
     capture();
     const chapter = await extractWeread();
     expect(chapter.text).toContain('day, he');
-    expect(chapter.runs.find(run => run.text === 'h')).toMatchObject({ spaceBefore: true });
+    expect(chapter.runs.find((run) => run.text === 'h')).toMatchObject({ spaceBefore: true });
   });
 
   it.each([
@@ -146,7 +164,7 @@ describe('WeRead chapter reading', () => {
   ])('preserves collapsed standalone whitespace in %s', async (html, expected) => {
     document.querySelector('#preRenderContainer')!.innerHTML = `<p>${html}</p>`;
     let x = 0;
-    rangeRect.mockImplementation(function(this: Range) {
+    rangeRect.mockImplementation(function (this: Range) {
       const width = /\s/.test(this.toString()) ? 0 : 21;
       const rect = { left: x, top: 0, width, height: 30, bottom: 30, right: x + width } as DOMRect;
       x += width; // Adjacent glyphs leave no layout gap to infer a separator.
@@ -155,7 +173,7 @@ describe('WeRead chapter reading', () => {
     capture();
     const chapter = await extractWeread();
     expect(chapter.text).toBe(expected);
-    expect(chapter.runs.some(run => run.spaceBefore)).toBe(true);
+    expect(chapter.runs.some((run) => run.spaceBefore)).toBe(true);
     for (const run of chapter.runs) {
       expect(chapter.text.slice(run.startOffset, run.endOffset)).toBe(run.text);
     }
@@ -167,11 +185,27 @@ describe('WeRead chapter reading', () => {
     initAutoScroll();
     const scroll = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
     const invalidated = vi.fn();
-    manager = new WereadHighlighter(chapter, { style: 'marker' as const, wordEnabled: true, sentenceEnabled: true, autoScroll: true,
-      wordColor: 'rgba(255,255,0,.3)', sentenceColor: 'rgba(255,255,0,.1)' }, invalidated);
-    manager.highlightSentence(0, 2); manager.highlightSentence(0, 2);
+    manager = new WereadHighlighter(
+      chapter,
+      {
+        style: 'marker' as const,
+        wordEnabled: true,
+        sentenceEnabled: true,
+        autoScroll: true,
+        wordColor: 'rgba(255,255,0,.3)',
+        sentenceColor: 'rgba(255,255,0,.1)',
+      },
+      invalidated,
+    );
+    manager.highlightSentence(0, 2);
+    manager.highlightSentence(0, 2);
     const sentence = document.querySelector<HTMLElement>('.recito-weread-sentence > div')!;
-    expect([sentence.style.left, sentence.style.top, sentence.style.width, sentence.style.height]).toEqual(['0px', '0px', '42px', '30px']);
+    expect([
+      sentence.style.left,
+      sentence.style.top,
+      sentence.style.width,
+      sentence.style.height,
+    ]).toEqual(['0px', '0px', '42px', '30px']);
     expect(scroll).toHaveBeenCalledTimes(1);
     manager.highlightWord(1, 2);
     const word = document.querySelector<HTMLElement>('.recito-weread-word > div')!;
@@ -187,23 +221,40 @@ describe('WeRead chapter reading', () => {
     expect(document.querySelector('.recito-weread-highlights')).toBeNull();
   });
 
-  it.each(['reader removal', 'canvas replacement', 'canvas resize', 'title change', 'window resize'])(
-    'invalidates once on %s', async (change) => {
-      capture();
-      const chapter = await extractWeread();
-      const invalidated = vi.fn();
-      manager = new WereadHighlighter(chapter, { style: 'marker' as const, wordEnabled: true, sentenceEnabled: true, autoScroll: false,
-        wordColor: 'yellow', sentenceColor: 'orange' }, invalidated);
-      if (change === 'reader removal') chapter.root.closest('.readerChapterContent')!.remove();
-      else if (change === 'canvas replacement') chapter.root.querySelector('.wr_canvasContainer')!.replaceWith(document.createElement('div'));
-      else if (change === 'canvas resize') chapter.root.querySelector('canvas')!.setAttribute('width', '800');
-      else if (change === 'title change') document.querySelector('.readerChapterContent .chapterTitle')!.textContent = '下一章';
-      else window.dispatchEvent(new Event('resize'));
-      await Promise.resolve();
-      expect(invalidated).toHaveBeenCalledOnce();
-      window.dispatchEvent(new Event('resize'));
-      expect(invalidated).toHaveBeenCalledOnce();
-      manager.destroy();
-    },
-  );
+  it.each([
+    'reader removal',
+    'canvas replacement',
+    'canvas resize',
+    'title change',
+    'window resize',
+  ])('invalidates once on %s', async (change) => {
+    capture();
+    const chapter = await extractWeread();
+    const invalidated = vi.fn();
+    manager = new WereadHighlighter(
+      chapter,
+      {
+        style: 'marker' as const,
+        wordEnabled: true,
+        sentenceEnabled: true,
+        autoScroll: false,
+        wordColor: 'yellow',
+        sentenceColor: 'orange',
+      },
+      invalidated,
+    );
+    if (change === 'reader removal') chapter.root.closest('.readerChapterContent')!.remove();
+    else if (change === 'canvas replacement')
+      chapter.root.querySelector('.wr_canvasContainer')!.replaceWith(document.createElement('div'));
+    else if (change === 'canvas resize')
+      chapter.root.querySelector('canvas')!.setAttribute('width', '800');
+    else if (change === 'title change')
+      document.querySelector('.readerChapterContent .chapterTitle')!.textContent = '下一章';
+    else window.dispatchEvent(new Event('resize'));
+    await Promise.resolve();
+    expect(invalidated).toHaveBeenCalledOnce();
+    window.dispatchEvent(new Event('resize'));
+    expect(invalidated).toHaveBeenCalledOnce();
+    manager.destroy();
+  });
 });

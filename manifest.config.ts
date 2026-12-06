@@ -2,6 +2,7 @@ import { defineManifest } from '@crxjs/vite-plugin';
 
 export default defineManifest({
   manifest_version: 3,
+  minimum_chrome_version: '123',
   name: 'Recito',
   description:
     'Read along with Xiaomi MiMo, OpenAI, or custom OpenAI-compatible text-to-speech. Bring your own key.',

@@ -1,65 +1,37 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { FloatingToolbar } from './player/FloatingToolbar';
-import toolbarStyles from '@shared/design.css?inline';
-import themeStyles from '@shared/theme-vars.css?inline';
+import styles from '@shared/design.css?inline';
 import { getSettings } from '@shared/storage';
-import { resolveTheme } from '@shared/theme';
+import { applyTheme } from '@shared/theme';
 
 const ROOT_ID = 'recito-root';
-const SETTINGS_KEY = 'ir-settings';
 
-export function mountToolbar() {
-  // Avoid double-mounting
+export function mountToolbar(): void {
   if (document.getElementById(ROOT_ID)) return;
-
-  const host = document.createElement('div');
-  host.id = ROOT_ID;
-  // Ensure host element does not interfere with page layout
-  host.style.position = 'fixed';
-  host.style.top = '0';
-  host.style.left = '0';
-  host.style.width = '0';
-  host.style.height = '0';
-  host.style.overflow = 'visible';
-  host.style.zIndex = '2147483647';
-  host.style.pointerEvents = 'none';
-
+  const host = Object.assign(document.createElement('div'), { id: ROOT_ID });
+  Object.assign(host.style, {
+    position: 'fixed',
+    inset: '0 auto auto 0',
+    width: '0',
+    height: '0',
+    overflow: 'visible',
+    zIndex: '2147483647',
+    pointerEvents: 'none',
+  });
   document.body.appendChild(host);
 
   const shadow = host.attachShadow({ mode: 'open' });
-
-  // Inject styles into shadow DOM
-  const styleEl = document.createElement('style');
-  styleEl.textContent = themeStyles + toolbarStyles;
-  shadow.appendChild(styleEl);
-
-  // Apply theme class to host
-  async function applyToolbarTheme() {
-    const settings = await getSettings();
-    host.dataset.theme = resolveTheme(settings.theme);
-    host.dataset.ink = settings.ink;
-  }
-
-  applyToolbarTheme();
-
-  // Listen for storage changes
-  chrome.storage.onChanged.addListener((changes) => {
-    if (changes[SETTINGS_KEY]) {
-      applyToolbarTheme();
-    }
-  });
-
-  // Listen for OS preference changes (for system mode)
-  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
-    applyToolbarTheme();
-  });
-
-  // Create a container for React inside the shadow
-  const container = document.createElement('div');
+  const styleEl = Object.assign(document.createElement('style'), { textContent: styles });
+  const container = Object.assign(document.createElement('div'), { className: 'rp-root' });
   container.style.pointerEvents = 'auto';
-  shadow.appendChild(container);
+  shadow.append(styleEl, container);
 
-  const root = createRoot(container);
-  root.render(<FloatingToolbar />);
+  const sync = () => void getSettings().then((s) => applyTheme(s.theme, s.ink, container));
+  sync();
+  chrome.storage.onChanged.addListener((c) => {
+    if (c['ir-settings']) sync();
+  });
+
+  createRoot(container).render(<FloatingToolbar />);
 }

@@ -1,26 +1,22 @@
-import { describe, expect, it } from 'vitest';
-import {
-  canReuseExtraction,
-  createExtractionCacheEntry,
-} from './session-cache';
+// @vitest-environment jsdom
+import { describe, expect, it, vi } from 'vitest';
 
-describe('extraction session cache helpers', () => {
-  it('reuses document extraction while the source element is connected and length-stable', () => {
-    const sourceElement = {
-      isConnected: true,
-      textContent: 'Article text',
-    } as Pick<Element, 'isConnected' | 'textContent'> as Element;
-    const entry = createExtractionCacheEntry({
-      key: 'cache-key',
-      title: 'Title',
+vi.stubGlobal('chrome', { storage: { onChanged: { addListener: vi.fn() } } });
+
+describe('extraction session cache', () => {
+  it('reuses extraction while the source element is connected and length-stable', async () => {
+    const { canReuseExtraction } = await import('../runtime');
+    const sourceElement = { isConnected: true, textContent: 'Article text' } as Element;
+    const entry = {
+      key: 'k',
+      title: 'T',
       wordCount: 2,
       totalChunks: 1,
       sourceElement,
-    });
-
-    expect(canReuseExtraction(entry, 'cache-key')).toBe(true);
-
+      sourceTextLength: sourceElement.textContent!.length,
+    };
+    expect(canReuseExtraction(entry, 'k')).toBe(true);
     sourceElement.textContent = 'Article text changed';
-    expect(canReuseExtraction(entry, 'cache-key')).toBe(false);
+    expect(canReuseExtraction(entry, 'k')).toBe(false);
   });
 });

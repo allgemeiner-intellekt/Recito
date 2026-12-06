@@ -2,20 +2,22 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { MSG } from '@shared/messages';
 import { DEFAULT_SETTINGS } from '@shared/constants';
+import { stubChromeStorage, stubCssHighlights } from '../test-utils';
 
 vi.mock('./mount', () => ({ mountToolbar: vi.fn() }));
-vi.mock('./extraction/extractor', async () => {
-  const { buildTextNodeMap } = await import('./extraction/dom-mapper');
-  const { collectBlocks } = await import('./extraction/blocks');
+vi.mock('./extraction/extractor', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./extraction/extractor')>();
+  const { buildTextNodeMap, collectBlocks } = await import('./extraction/blocks');
   return {
+    ...actual,
     extractContent: () => {
       const article = document.querySelector('article')!;
       const textMap = buildTextNodeMap(document.body);
-      const blocks = collectBlocks(textMap, { include: (node) => article.contains(node) });
+      const blocks = collectBlocks(textMap, { include: (n) => article.contains(n) });
       const textContent = blocks.map((b) => b.text).join('\n\n');
       return {
         title: 'Private title',
-        include: (node: Text) => article.contains(node),
+        include: (n: Text) => article.contains(n),
         blocks,
         textMap,
         textContent,
@@ -25,38 +27,48 @@ vi.mock('./extraction/extractor', async () => {
     },
   };
 });
+
+function stubEnv(getSkipRefs = () => false) {
+  stubCssHighlights();
+  stubChromeStorage(
+    {},
+    {
+      storage: {
+        local: {
+          get: vi.fn(async (key: string) => ({
+            [key]:
+              key === 'ir-settings'
+                ? {
+                    ...DEFAULT_SETTINGS,
+                    playback: { ...DEFAULT_SETTINGS.playback, skipReferences: getSkipRefs() },
+                  }
+                : undefined,
+          })),
+          set: vi.fn().mockResolvedValue(undefined),
+        },
+        onChanged: { addListener: vi.fn(), removeListener: vi.fn() },
+      },
+      runtime: { sendMessage: vi.fn().mockResolvedValue({ ok: true }) },
+    },
+  );
+}
+
 afterEach(() => {
   vi.unstubAllGlobals();
 });
+
 it('seeks inside a selection and switches to page scope at the clicked text outside it', async () => {
   document.body.innerHTML = '<article><p>Outside passage.</p><p>Selected passage.</p></article>';
-  vi.stubGlobal('CSS', { highlights: new Map() });
-  vi.stubGlobal(
-    'Highlight',
-    class extends Set<Range> {
-      priority = 0;
-    },
-  );
+  stubEnv();
   const selected = document.querySelectorAll('p')[1].firstChild!;
   const outside = document.querySelector('p')!.firstChild!;
   const caret = vi.fn(() => ({ offsetNode: selected, offset: 2 }));
   Object.defineProperty(document, 'caretPositionFromPoint', { configurable: true, value: caret });
-  vi.stubGlobal('chrome', {
-    storage: {
-      local: {
-        get: vi.fn(async (key: string) => ({
-          [key]: key === 'ir-settings' ? DEFAULT_SETTINGS : undefined,
-        })),
-        set: vi.fn().mockResolvedValue(undefined),
-      },
-      onChanged: { addListener: vi.fn(), removeListener: vi.fn() },
-    },
-    runtime: { sendMessage: vi.fn().mockResolvedValue({ ok: true }) },
-  });
   const range = document.createRange();
   range.selectNodeContents(document.querySelectorAll('p')[1]);
   window.getSelection()!.removeAllRanges();
   window.getSelection()!.addRange(range);
+
   const { handleMessage } = await import('./runtime');
   const { useToolbarStore } = await import('./state/store');
   const selection = await handleMessage({ type: MSG.EXTRACT_CONTENT, fromSelection: true });
@@ -64,7 +76,8 @@ it('seeks inside a selection and switches to page scope at the clicked text outs
     scope: { kind: 'selection', wordCount: 2 },
     excerpt: 'Selected passage.',
   });
-  useToolbarStore.getState()._setPlaybackStatus('playing');
+
+  useToolbarStore.getState().setStatus('playing');
   selected.parentElement!.dispatchEvent(
     new MouseEvent('click', { bubbles: true, cancelable: true, clientX: 20, clientY: 20 }),
   );
@@ -72,7 +85,8 @@ it('seeks inside a selection and switches to page scope at the clicked text outs
     type: MSG.SEEK_TO_CHUNK,
     chunkIndex: 0,
   });
-  useToolbarStore.getState()._setPlaybackStatus('playing');
+
+  useToolbarStore.getState().setStatus('playing');
   caret.mockReturnValue({ offsetNode: outside, offset: 2 });
   outside.parentElement!.dispatchEvent(
     new MouseEvent('click', { bubbles: true, cancelable: true, clientX: 20, clientY: 20 }),
@@ -82,6 +96,7 @@ it('seeks inside a selection and switches to page scope at the clicked text outs
     fromSelection: false,
     startOffset: 2,
   });
+
   const page = await handleMessage({
     type: MSG.EXTRACT_CONTENT,
     fromSelection: false,
@@ -95,43 +110,14 @@ it('refreshes cached page text when skipping references is enabled or disabled',
   document.body.innerHTML =
     '<article><p>Main words.</p><h2>References</h2><p>Reference words.</p></article>';
   window.getSelection()?.removeAllRanges();
-  vi.stubGlobal('CSS', { highlights: new Map() });
-  vi.stubGlobal(
-    'Highlight',
-    class extends Set<Range> {
-      priority = 0;
-    },
-  );
   let skip = false;
-  vi.stubGlobal('chrome', {
-    storage: {
-      local: {
-        get: vi.fn(async (key: string) => ({
-          [key]:
-            key === 'ir-settings'
-              ? {
-                  ...DEFAULT_SETTINGS,
-                  playback: { ...DEFAULT_SETTINGS.playback, skipReferences: skip },
-                }
-              : undefined,
-        })),
-        set: vi.fn().mockResolvedValue(undefined),
-      },
-      onChanged: { addListener: vi.fn(), removeListener: vi.fn() },
-    },
-    runtime: { sendMessage: vi.fn().mockResolvedValue({ ok: true }) },
-  });
+  stubEnv(() => skip);
   const { handleMessage } = await import('./runtime');
   const read = async () => {
-    const response = (await handleMessage({ type: MSG.EXTRACT_CONTENT, fromSelection: false })) as {
-      totalChunks: number;
+    const res = (await handleMessage({ type: MSG.EXTRACT_CONTENT, fromSelection: false })) as {
+      chunks: Array<{ text: string }>;
     };
-    const chunks = [];
-    for (let i = 0; i < response.totalChunks; i++)
-      chunks.push(
-        ((await handleMessage({ type: MSG.GET_CHUNK, index: i })) as { text: string }).text,
-      );
-    return chunks.join(' ');
+    return res.chunks.map((c) => c.text).join(' ');
   };
   expect(await read()).toContain('Reference words');
   skip = true;
@@ -145,47 +131,102 @@ it('re-extracts on replay when visibility, text, or DOM order changes', async ()
   document.body.innerHTML =
     '<article><p>Main summer text.</p><details><summary>Appendix</summary><p>Hidden detail.</p></details></article>';
   window.getSelection()?.removeAllRanges();
-  vi.stubGlobal('CSS', { highlights: new Map() });
-  vi.stubGlobal(
-    'Highlight',
-    class extends Set<Range> {
-      priority = 0;
-    },
-  );
-  vi.stubGlobal('chrome', {
-    storage: {
-      local: {
-        get: vi.fn(async (key: string) => ({
-          [key]: key === 'ir-settings' ? DEFAULT_SETTINGS : undefined,
-        })),
-        set: vi.fn().mockResolvedValue(undefined),
-      },
-      onChanged: { addListener: vi.fn(), removeListener: vi.fn() },
-    },
-    runtime: { sendMessage: vi.fn().mockResolvedValue({ ok: true }) },
-  });
+  stubEnv();
   const { handleMessage } = await import('./runtime');
   const read = async () => {
-    const response = (await handleMessage({ type: MSG.EXTRACT_CONTENT, fromSelection: false })) as {
-      totalChunks: number;
+    const res = (await handleMessage({ type: MSG.EXTRACT_CONTENT, fromSelection: false })) as {
+      chunks: Array<{ text: string }>;
       reused?: boolean;
     };
-    const chunks = [];
-    for (let i = 0; i < response.totalChunks; i++)
-      chunks.push(
-        ((await handleMessage({ type: MSG.GET_CHUNK, index: i })) as { text: string }).text,
-      );
     await handleMessage({ type: MSG.STOP });
-    return { text: chunks.join(' '), reused: response.reused === true };
+    return { text: res.chunks.map((c) => c.text).join(' '), reused: res.reused === true };
   };
   expect(await read()).toEqual({ text: 'Main summer text. Appendix', reused: false });
   expect(await read()).toEqual({ text: 'Main summer text. Appendix', reused: true });
   document.querySelector('details')!.open = true;
-  expect(await read()).toEqual({ text: 'Main summer text. Appendix Hidden detail.', reused: false });
+  expect(await read()).toEqual({
+    text: 'Main summer text. Appendix Hidden detail.',
+    reused: false,
+  });
   document.querySelector('p')!.firstChild!.nodeValue = 'Main winter text.';
-  expect(await read()).toEqual({ text: 'Main winter text. Appendix Hidden detail.', reused: false });
+  expect(await read()).toEqual({
+    text: 'Main winter text. Appendix Hidden detail.',
+    reused: false,
+  });
   const article = document.querySelector('article')!;
   article.prepend(article.lastElementChild!);
-  expect(await read()).toEqual({ text: 'Appendix Hidden detail. Main winter text.', reused: false });
+  expect(await read()).toEqual({
+    text: 'Appendix Hidden detail. Main winter text.',
+    reused: false,
+  });
   expect(await read()).toEqual({ text: 'Appendix Hidden detail. Main winter text.', reused: true });
+});
+
+it('rejects superseded overlapping extractions without clobbering the newer one', async () => {
+  document.body.innerHTML = '<article><p>First version.</p></article>';
+  window.getSelection()?.removeAllRanges();
+  let releaseFirst!: () => void;
+  let calls = 0;
+  stubCssHighlights();
+  stubChromeStorage(
+    {},
+    {
+      storage: {
+        local: {
+          get: vi.fn(async (key: string) => {
+            if (key === 'ir-settings' && ++calls === 1) {
+              await new Promise<void>((r) => {
+                releaseFirst = r;
+              });
+            }
+            return { [key]: key === 'ir-settings' ? DEFAULT_SETTINGS : undefined };
+          }),
+          set: vi.fn().mockResolvedValue(undefined),
+        },
+        onChanged: { addListener: vi.fn(), removeListener: vi.fn() },
+      },
+      runtime: { sendMessage: vi.fn().mockResolvedValue({ ok: true }) },
+    },
+  );
+  const { handleMessage } = await import('./runtime');
+  const first = handleMessage({ type: MSG.EXTRACT_CONTENT, fromSelection: false });
+  document.body.innerHTML = '<article><p>Second version.</p></article>';
+  const second = await handleMessage({ type: MSG.EXTRACT_CONTENT, fromSelection: false });
+  releaseFirst();
+  expect(await first).toEqual({ error: 'Superseded extraction.' });
+  expect(second).toMatchObject({ excerpt: 'Second version.' });
+  await handleMessage({ type: MSG.STOP });
+});
+
+it('rejects extraction if the tab navigates during async settings lookup', async () => {
+  window.history.replaceState({}, '', '/page-a');
+  document.body.innerHTML = '<article><p>Page A text.</p></article>';
+  window.getSelection()?.removeAllRanges();
+  let release!: () => void;
+  stubCssHighlights();
+  stubChromeStorage(
+    {},
+    {
+      storage: {
+        local: {
+          get: vi.fn(async (key: string) => {
+            if (key === 'ir-settings')
+              await new Promise<void>((r) => {
+                release = r;
+              });
+            return { [key]: key === 'ir-settings' ? DEFAULT_SETTINGS : undefined };
+          }),
+          set: vi.fn().mockResolvedValue(undefined),
+        },
+        onChanged: { addListener: vi.fn(), removeListener: vi.fn() },
+      },
+      runtime: { sendMessage: vi.fn().mockResolvedValue({ ok: true }) },
+    },
+  );
+  const { handleMessage } = await import('./runtime');
+  const pending = handleMessage({ type: MSG.EXTRACT_CONTENT, fromSelection: false });
+  window.history.pushState({}, '', '/page-b');
+  document.body.innerHTML = '<article><p>Page B text.</p></article>';
+  release();
+  expect(await pending).toEqual({ error: 'Superseded extraction.' });
 });

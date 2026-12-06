@@ -68,7 +68,7 @@ document.querySelector<HTMLButtonElement>('#run')!.onclick = async () => {
     cachedMeasurementMs: +median(cached).toFixed(2), extractionMs: +extractMs.toFixed(2),
     diagnostics: JSON.parse(root.dataset.recitoCapture!) }, null, 2);
   index = 0;
-  annotations = new PlaybackAnnotations(chapter, chunks, { wordEnabled: true, sentenceEnabled: true, autoScroll: true,
+  annotations = new PlaybackAnnotations(chapter, chunks, { style: 'marker', wordEnabled: true, sentenceEnabled: true, autoScroll: true,
     wordColor: 'rgba(255,190,0,.35)', sentenceColor: 'rgba(255,190,0,.15)' }, {
     isActive: () => true,
     onSeek: (chunkIndex) => { index = chunkIndex; highlight(); },

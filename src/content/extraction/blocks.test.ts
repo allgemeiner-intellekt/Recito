@@ -2,8 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { chunkBlocks } from '@shared/chunker';
 import type { TextChunk } from '@shared/types';
-import { collectBlocks } from './blocks';
-import { buildTextNodeMap } from './dom-mapper';
+import { buildTextNodeMap, collectBlocks } from './blocks';
 
 afterEach(() => {
   document.body.innerHTML = '';
@@ -71,11 +70,16 @@ describe('collectBlocks', () => {
 
   it('starts a new paragraph at a blank line made of <br>s', () => {
     const { chunks } = read('<p>Hello<br><br>This is the second paragraph<br>still second.</p>');
-    expect(chunks.map((c) => c.text)).toEqual(['Hello', 'This is the second paragraph still second.']);
+    expect(chunks.map((c) => c.text)).toEqual([
+      'Hello',
+      'This is the second paragraph still second.',
+    ]);
   });
 
   it('collapses source whitespace but highlights the exact characters', () => {
-    const { chunks, map } = read('<p>\n    Spread   over\n    several\tlines. <b>Bold</b> word.\n</p>');
+    const { chunks, map } = read(
+      '<p>\n    Spread   over\n    several\tlines. <b>Bold</b> word.\n</p>',
+    );
     expect(chunks.map((c) => c.text)).toEqual(['Spread over several lines.', 'Bold word.']);
     expectExactWordOffsets(chunks, map.text);
   });
@@ -136,15 +140,20 @@ describe('collectBlocks', () => {
   });
 
   it('keeps words joined across inline elements', () => {
-    const { chunks, map } = read('<p>Un<em>believ</em>able results. <a href="#">Linked</a> text.</p>');
+    const { chunks, map } = read(
+      '<p>Un<em>believ</em>able results. <a href="#">Linked</a> text.</p>',
+    );
     expect(chunks.map((c) => c.text)).toEqual(['Unbelievable results.', 'Linked text.']);
     expectExactWordOffsets(chunks, map.text);
   });
 
   it('reads only included nodes, with a space where content was skipped', () => {
-    const { chunks } = read('<p>Keep this<span class="ad">BUY NOW</span>and this.</p><nav>Menu</nav>', {
-      include: (node) => !node.parentElement?.matches('.ad, nav'),
-    });
+    const { chunks } = read(
+      '<p>Keep this<span class="ad">BUY NOW</span>and this.</p><nav>Menu</nav>',
+      {
+        include: (node) => !node.parentElement?.matches('.ad, nav'),
+      },
+    );
     expect(chunks.map((c) => c.text)).toEqual(['Keep this and this.']);
   });
 

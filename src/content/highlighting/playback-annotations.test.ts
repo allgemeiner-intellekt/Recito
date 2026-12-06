@@ -4,6 +4,7 @@ import type { ResolvedHighlightSettings } from '@shared/types';
 import { chunkText } from '@shared/chunker';
 import { assembleChapter } from '../weread/model';
 import { PlaybackAnnotations } from './playback-annotations';
+import { stubCssHighlights } from '../../test-utils';
 
 const settings: ResolvedHighlightSettings = {
   style: 'marker',
@@ -22,14 +23,9 @@ afterEach(() => {
 });
 
 describe('playback annotations', () => {
+  let highlighted: (name?: string) => string[];
   function initArticle(html: string, options = settings) {
-    vi.stubGlobal('CSS', { highlights: new Map() });
-    vi.stubGlobal(
-      'Highlight',
-      class extends Set<Range> {
-        priority = 0;
-      },
-    );
+    highlighted = stubCssHighlights();
     document.body.innerHTML = `<article>${html}</article>`;
     const source = document.querySelector('article')!;
     const chunks = chunkText(source.textContent!);
@@ -39,10 +35,6 @@ describe('playback annotations', () => {
       onInvalidated: vi.fn(),
     });
     return chunks;
-  }
-
-  function highlighted(name = 'ir-word') {
-    return [...CSS.highlights.get(name)!].map((range) => range.toString());
   }
 
   it('advances Chinese characters across inline elements without word timing overriding them', () => {
@@ -109,13 +101,7 @@ describe('playback annotations', () => {
   });
 
   it('maps word timing to DOM ranges and releases highlights on stop', () => {
-    vi.stubGlobal('CSS', { highlights: new Map() });
-    vi.stubGlobal(
-      'Highlight',
-      class extends Set<Range> {
-        priority = 0;
-      },
-    );
+    stubCssHighlights();
     document.body.innerHTML = '<p>Hello again. Hello world.</p>';
     const source = document.querySelector('p')!;
     const chunks = chunkText(source.textContent!);
@@ -194,16 +180,9 @@ describe('playback annotations', () => {
 
 describe('playback annotations on page blocks', () => {
   it('highlights the exact word even when spoken text differs from page whitespace', async () => {
-    const { collectBlocks } = await import('../extraction/blocks');
-    const { buildTextNodeMap } = await import('../extraction/dom-mapper');
+    const { buildTextNodeMap, collectBlocks } = await import('../extraction/blocks');
     const { chunkBlocks } = await import('@shared/chunker');
-    vi.stubGlobal('CSS', { highlights: new Map() });
-    vi.stubGlobal(
-      'Highlight',
-      class extends Set<Range> {
-        priority = 0;
-      },
-    );
+    stubCssHighlights();
     document.body.innerHTML =
       '<article><h2>Title</h2><p>\n   The   quick<span class="ad">AD</span>brown\n  fox jumps.</p></article>';
     const map = buildTextNodeMap(document.body);
@@ -225,6 +204,9 @@ describe('playback annotations on page blocks', () => {
     expect(words('ir-word')).toEqual(['jumps.']);
     // The sentence highlight skips the unspoken ad between "quick" and "brown".
     const sentence = words('ir-sentence');
-    expect(sentence.map((t) => t.replace(/\s+/g, ' ').trim())).toEqual(['The quick', 'brown fox jumps.']);
+    expect(sentence.map((t) => t.replace(/\s+/g, ' ').trim())).toEqual([
+      'The quick',
+      'brown fox jumps.',
+    ]);
   });
 });
