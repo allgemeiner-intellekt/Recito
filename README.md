@@ -23,7 +23,7 @@ Add several keys for one provider to enable failover; custom keys fail over to e
 
 **From a cloud build** (no Node.js needed): open [Actions → CI](https://github.com/allgemeiner-intellekt/Recito/actions/workflows/ci.yml), pick a successful `main` run (or **Run workflow** for a fresh one), download the **recito-chrome** artifact, unzip it somewhere permanent, then in `chrome://extensions` enable Developer mode and **Load unpacked** that folder. To update, replace the folder's contents and click **Reload**.
 
-**Brave on macOS**: with [GitHub CLI](https://cli.github.com) signed in, run [`update-extension.command`](./update-extension.command). It downloads the latest `main` build into this repository's `dist` folder without touching it on failure. Load `dist` unpacked once; afterwards just click **Reload** in `brave://extensions`.
+**Ardia on macOS**: with [GitHub CLI](https://cli.github.com) signed in, run [`update-extension.command`](./update-extension.command). It downloads the latest `main` build into this repository's `dist` folder without touching it on failure. Load `dist` unpacked once; afterwards just click **Reload** in `chrome://extensions`.
 
 **From source**: `npm install && npm run build`, then load `dist` unpacked. `npm run dev` rebuilds on change.
 

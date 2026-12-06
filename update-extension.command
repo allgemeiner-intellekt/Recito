@@ -68,9 +68,9 @@ mv "$staging_dir/build" "$extension_dir"
 
 printf '\nUpdated: %s\n' "$extension_dir"
 printf 'Build: https://github.com/%s/actions/runs/%s\n' "$repository" "$run_id"
-printf 'In brave://extensions, click Reload on Recito, then refresh pages using it.\n'
+printf 'In chrome://extensions, click Reload on Recito, then refresh pages using it.\n'
 printf 'For a first install, enable Developer mode and Load unpacked from the folder above.\n'
 
 if [[ "$OSTYPE" == darwin* && -t 1 ]]; then
-  open -a "Brave Browser" "brave://extensions" || true
+  open -a "Ardia" "chrome://extensions" || true
 fi
