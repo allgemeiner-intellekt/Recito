@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { getProvider, PROVIDER_LIST } from './registry';
-import { isSupportedProvider } from '@shared/provider-support';
+import { isSupportedProvider } from '@shared/constants';
 
 describe('maintained provider registry', () => {
   it('offers only MiMo, OpenAI and Custom, each with a working adapter', () => {
@@ -11,8 +11,11 @@ describe('maintained provider registry', () => {
     }
   });
 
-  it.each(['groq', 'elevenlabs', 'unknown'])('rejects stale %s configs with recovery guidance', (id) => {
-    expect(isSupportedProvider(id)).toBe(false);
-    expect(() => getProvider(id)).toThrow('Custom in Settings');
-  });
+  it.each(['groq', 'elevenlabs', 'unknown'])(
+    'rejects stale %s configs with recovery guidance',
+    (id) => {
+      expect(isSupportedProvider(id)).toBe(false);
+      expect(() => getProvider(id)).toThrow('Custom in Settings');
+    },
+  );
 });

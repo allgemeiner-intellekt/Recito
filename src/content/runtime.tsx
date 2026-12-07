@@ -1,15 +1,8 @@
 import { MSG, type ExtensionMessage } from '@shared/messages';
 import type { TextBlock, TextChunk, TextMapResult } from '@shared/types';
-import { extractContent } from './extraction/extractor';
-import { getSelectedText } from './extraction/selection';
-import {
-  canReuseExtraction,
-  createExtractionCacheEntry,
-  type ExtractionCacheEntry,
-} from './extraction/session-cache';
+import { extractContent, getSelectedText } from './extraction/extractor';
 import { chunkBlocks, chunkText } from '@shared/chunker';
-import { collectBlocks } from './extraction/blocks';
-import { buildTextNodeMap } from './extraction/dom-mapper';
+import { buildTextNodeMap, collectBlocks } from './extraction/blocks';
 import { wordCount as countWords } from './extraction/generic';
 import { mountToolbar } from './mount';
 import { useToolbarStore } from './state/store';
@@ -18,337 +11,302 @@ import { normalizeSettings, resolveHighlightSettings } from '@shared/settings-mo
 import { PlaybackAnnotations } from './highlighting/playback-annotations';
 import { extractWeread, isWeread, type WereadChapter } from './weread/reader';
 
-// Module-level references for native-media detection listeners
-let nativeMediaOnPlay: ((this: Document, ev: Event) => void) | null = null;
-let nativeMediaOnPauseOrEnd: ((this: Document, ev: Event) => void) | null = null;
-
-// Auto-hide toolbar when native media (video/audio) plays
-function setupNativeMediaDetection() {
-  // Clean up any previously registered listeners (handles re-injection)
-  cleanupNativeMediaDetection();
-
-  const store = useToolbarStore.getState;
-  let wasVisibleBeforeMedia = false;
-
-  nativeMediaOnPlay = () => {
-    const state = store();
-    if (state.toolbarVisible) {
-      wasVisibleBeforeMedia = true;
-      state.hideToolbar();
-    }
-  };
-
-  nativeMediaOnPauseOrEnd = () => {
-    if (wasVisibleBeforeMedia) {
-      wasVisibleBeforeMedia = false;
-      store().showToolbar();
-    }
-  };
-
-  // Capture phase to catch events from all media elements
-  document.addEventListener('play', nativeMediaOnPlay, true);
-  document.addEventListener('pause', nativeMediaOnPauseOrEnd, true);
-  document.addEventListener('ended', nativeMediaOnPauseOrEnd, true);
+interface CacheEntry {
+  key: string;
+  title: string;
+  wordCount: number;
+  totalChunks: number;
+  sourceElement: Pick<Element, 'isConnected' | 'textContent'> | null;
+  sourceTextLength: number | null;
 }
 
-function cleanupNativeMediaDetection(): void {
-  if (nativeMediaOnPlay) {
-    document.removeEventListener('play', nativeMediaOnPlay, true);
-    nativeMediaOnPlay = null;
-  }
-  if (nativeMediaOnPauseOrEnd) {
-    document.removeEventListener('pause', nativeMediaOnPauseOrEnd, true);
-    document.removeEventListener('ended', nativeMediaOnPauseOrEnd, true);
-    nativeMediaOnPauseOrEnd = null;
-  }
+const ctx = {
+  extractSeq: 0,
+  mediaCleanup: null as (() => void) | null,
+  chunks: [] as TextChunk[],
+  textMap: null as TextMapResult | null,
+  include: null as ((node: Text) => boolean) | null,
+  spokenText: '',
+  selectionScope: false,
+  cache: null as CacheEntry | null,
+  annotations: null as PlaybackAnnotations | null,
+};
+
+export function canReuseExtraction(entry: CacheEntry | null, key: string): boolean {
+  if (!entry || entry.key !== key || entry.totalChunks <= 0) return false;
+  if (!entry.sourceElement) return true;
+  return (
+    entry.sourceElement.isConnected &&
+    (entry.sourceElement.textContent?.length ?? null) === entry.sourceTextLength
+  );
 }
 
-// Module-level storage for extracted chunks
-let currentChunks: TextChunk[] = [];
-/** Text map of document.body that page/selection chunk offsets refer to. */
-let currentTextMap: TextMapResult | null = null;
-/** Content filter and spoken text of the cached page extraction, to detect page changes. */
-let currentInclude: ((node: Text) => boolean) | null = null;
-let currentSpokenText = '';
-let selectionScope = false;
-let currentExtraction: ExtractionCacheEntry | null = null;
-
-let annotations: PlaybackAnnotations | null = null;
-window.addEventListener('recito:return', () => annotations?.returnToReading());
-
-// Apply highlight setting changes to the running session.
-chrome.storage.onChanged.addListener((changes, areaName) => {
-  const value = changes['ir-settings']?.newValue;
-  if (areaName !== 'local' || !value || !annotations) return;
-  annotations.updateColors(resolveHighlightSettings(normalizeSettings(value)));
+window.addEventListener('recito:return', () => ctx.annotations?.returnToReading());
+chrome.storage.onChanged.addListener((c, area) => {
+  if (area === 'local' && c['ir-settings']?.newValue && ctx.annotations) {
+    ctx.annotations.updateColors(
+      resolveHighlightSettings(normalizeSettings(c['ir-settings'].newValue)),
+    );
+  }
 });
+
+function setupMediaDetection() {
+  ctx.mediaCleanup?.();
+  let wasVisible = false;
+  const onPlay = () => {
+    const s = useToolbarStore.getState();
+    if (s.toolbarVisible) {
+      wasVisible = true;
+      useToolbarStore.setState({ toolbarVisible: false, expanded: false });
+    }
+  };
+  const onEnd = () => {
+    if (wasVisible) {
+      wasVisible = false;
+      useToolbarStore.setState({ toolbarVisible: true });
+    }
+  };
+  const evs: [string, EventListener][] = [
+    ['play', onPlay],
+    ['pause', onEnd],
+    ['ended', onEnd],
+  ];
+  evs.forEach(([t, fn]) => document.addEventListener(t, fn, true));
+  ctx.mediaCleanup = () => {
+    evs.forEach(([t, fn]) => document.removeEventListener(t, fn, true));
+    ctx.mediaCleanup = null;
+  };
+}
+
+const skipRefs = (blocks: TextBlock[], on: boolean) => {
+  const end = on
+    ? blocks.findIndex((b) => /^(?:References|Bibliography|Footnotes)$/i.test(b.text))
+    : -1;
+  return end >= 0 ? blocks.slice(0, end) : blocks;
+};
+const joinBlocks = (blocks: TextBlock[]) => blocks.map((b) => b.text).join('\n\n');
+const bodyOffset = (node: Node, off: number) => {
+  const r = document.createRange();
+  r.selectNodeContents(document.body);
+  r.setEnd(node, off);
+  return r.toString().length;
+};
+const isMapIntact = (map: TextMapResult) => {
+  const live = buildTextNodeMap(document.body);
+  return (
+    live.text === map.text &&
+    live.entries.length === map.entries.length &&
+    live.entries.every(
+      (e, i) => e.node === map.entries[i].node && e.globalEnd === map.entries[i].globalEnd,
+    )
+  );
+};
+
+function installAnnotations(
+  req: number,
+  source: Element | WereadChapter,
+  chunks: TextChunk[],
+  selectionScope: boolean,
+  highlight: ReturnType<typeof resolveHighlightSettings>,
+  textMap?: TextMapResult,
+) {
+  ctx.annotations?.destroy();
+  ctx.annotations = new PlaybackAnnotations(
+    source,
+    chunks,
+    highlight,
+    {
+      isActive: () => ['playing', 'paused'].includes(useToolbarStore.getState().snapshot.status),
+      onSeek: (i) => useToolbarStore.getState().seekToChunk(i),
+      onOutsideSelection: selectionScope
+        ? (off) =>
+            chrome.runtime.sendMessage({ type: MSG.PLAY, fromSelection: false, startOffset: off })
+        : undefined,
+      onInvalidated: () => {
+        if (req !== ctx.extractSeq) return;
+        ctx.annotations = null;
+        useToolbarStore.getState().stop();
+        useToolbarStore.getState()._showToast('章节或排版已变化，请重新启动朗读。');
+      },
+    },
+    textMap,
+  );
+}
 
 export async function handleMessage(message: ExtensionMessage): Promise<unknown> {
   const store = useToolbarStore.getState();
   if (message.type === MSG.EXTRACT_CONTENT || message.type === MSG.PLAYBACK_STATE_CHANGED) {
     mountToolbar();
-    setupNativeMediaDetection();
+    setupMediaDetection();
   }
 
   switch (message.type) {
     case MSG.EXTRACT_CONTENT: {
-      // Check for text selection first
-      const selection = getSelectedText();
-      const fromSelection = Boolean(!isWeread() && selection && message.fromSelection !== false);
-      selectionScope = fromSelection;
-      const readingSettings = await getSettings();
-      // Only whole-page extractions are reused (selections keep no text map).
-      const extractionKey = `${window.location.href}|${readingSettings.playback.skipReferences}`;
+      const req = ++ctx.extractSeq;
+      const url = location.href;
+      const sel = getSelectedText();
+      const fromSelection = Boolean(!isWeread() && sel && message.fromSelection !== false);
+      const settings = await getSettings();
+      if (req !== ctx.extractSeq || location.href !== url)
+        return { error: 'Superseded extraction.' };
+      const { playback } = settings;
+      const highlight = resolveHighlightSettings(settings);
+      const key = `${url}|${playback.skipReferences}`;
+      const reply = (
+        title: string,
+        wordCount: number,
+        chunks: TextChunk[],
+        extra: Record<string, unknown> = {},
+      ) => ({
+        title,
+        url,
+        wordCount,
+        totalChunks: chunks.length,
+        chunks: chunks.map(({ text, wordCount: wc }) => ({ text, wordCount: wc })),
+        chunkWordCounts: chunks.map((c) => c.wordCount),
+        scope: { kind: fromSelection ? 'selection' : 'page', wordCount },
+        excerpt: chunks[0]?.text,
+        ...extra,
+      });
 
       if (
         message.startOffset === undefined &&
         !fromSelection &&
         !isWeread() &&
-        canReuseExtraction(currentExtraction, extractionKey) &&
-        currentChunks.length === currentExtraction?.totalChunks &&
-        currentTextMap &&
-        currentInclude &&
-        isTextMapIntact(currentTextMap) &&
-        spokenText(
-          skipReferences(
-            collectBlocks(currentTextMap, { include: currentInclude }),
-            readingSettings.playback.skipReferences,
-          ),
-        ) === currentSpokenText
+        canReuseExtraction(ctx.cache, key) &&
+        ctx.chunks.length === ctx.cache?.totalChunks &&
+        ctx.textMap &&
+        ctx.include &&
+        isMapIntact(ctx.textMap) &&
+        joinBlocks(
+          skipRefs(collectBlocks(ctx.textMap, { include: ctx.include }), playback.skipReferences),
+        ) === ctx.spokenText
       ) {
-        store.showToolbar();
-
-        if (!annotations) {
-          await initializePlaybackAnnotations(document.body, currentTextMap);
-        }
-
-        return {
-          title: currentExtraction.title,
-          wordCount: currentExtraction.wordCount,
-          totalChunks: currentExtraction.totalChunks,
-          chunkWordCounts: currentChunks.map((c) => c.wordCount),
-          scope: {
-            kind: fromSelection ? 'selection' : 'page',
-            wordCount: currentExtraction.wordCount,
-          },
-          excerpt: currentChunks[0]?.text,
-          reused: true,
-        };
+        ctx.selectionScope = false;
+        useToolbarStore.setState({ toolbarVisible: true });
+        if (!ctx.annotations)
+          installAnnotations(req, document.body, ctx.chunks, false, highlight, ctx.textMap);
+        return reply(ctx.cache.title, ctx.cache.wordCount, ctx.chunks, { reused: true });
       }
 
       let title: string;
       let wordCount: number;
-      let sourceEl: Element | null = null;
+      let chunks: TextChunk[];
+      let spokenText = '';
+      let include: ((n: Text) => boolean) | null = null;
+      let sourceElement: Element | null = null;
+      let source: Element | WereadChapter = document.body;
+      let textMap: TextMapResult | undefined;
 
       if (isWeread()) {
         const chapter = await extractWeread();
+        if (req !== ctx.extractSeq || location.href !== url)
+          return { error: 'Superseded extraction.' };
         title = chapter.title;
         wordCount = chapter.text.length;
-        const text = readingSettings.playback.skipReferences
+        const text = playback.skipReferences
           ? chapter.text.split(/(?:\n|^)(?:References|Bibliography|Footnotes)\s*(?:\n|$)/i)[0]
           : chapter.text;
-        currentChunks = chunkText(text);
-        currentTextMap = null;
-        currentInclude = null;
-        currentExtraction = createExtractionCacheEntry({
-          key: extractionKey,
-          title,
-          wordCount,
-          totalChunks: currentChunks.length,
-          sourceElement: chapter.root,
-        });
-        store.showToolbar();
-        await initializePlaybackAnnotations(chapter);
+        chunks = chunkText(text);
+        sourceElement = chapter.root;
+        source = chapter;
       } else {
         let blocks: TextBlock[];
-        let textMap: TextMapResult;
-        let include: ((node: Text) => boolean) | null = null;
-        if (fromSelection && selection) {
+        if (fromSelection && sel) {
           textMap = buildTextNodeMap(document.body);
           blocks = collectBlocks(textMap, {
             range: {
-              start: bodyTextOffset(selection.range.startContainer, selection.range.startOffset),
-              end: bodyTextOffset(selection.range.endContainer, selection.range.endOffset),
+              start: bodyOffset(sel.range.startContainer, sel.range.startOffset),
+              end: bodyOffset(sel.range.endContainer, sel.range.endOffset),
             },
           });
           title = document.title;
         } else {
-          const result = extractContent();
-          if (!result) {
-            return { error: 'Could not extract content from this page.' };
-          }
-          title = result.title;
-          textMap = result.textMap;
-          blocks = skipReferences(result.blocks, readingSettings.playback.skipReferences);
-          include = result.include;
-          sourceEl = result.sourceElement;
+          const res = extractContent();
+          if (!res) return { error: 'Could not extract content from this page.' };
+          ({ title, textMap, include, sourceElement } = res);
+          blocks = skipRefs(res.blocks, playback.skipReferences);
         }
-        if (blocks.length === 0) {
-          return { error: 'There is no visible text to read here.' };
-        }
-        currentSpokenText = spokenText(blocks);
-        wordCount = countWords(currentSpokenText);
-        currentChunks = chunkBlocks(blocks);
-        currentTextMap = textMap;
-        currentInclude = include;
-        currentExtraction = createExtractionCacheEntry({
-          key: extractionKey,
-          title,
-          wordCount,
-          totalChunks: currentChunks.length,
-          sourceElement: sourceEl,
-        });
-        store.showToolbar();
-        await initializePlaybackAnnotations(document.body, textMap);
+        if (!blocks.length) return { error: 'There is no visible text to read here.' };
+        spokenText = joinBlocks(blocks);
+        wordCount = countWords(spokenText);
+        chunks = chunkBlocks(blocks);
       }
 
-      return {
+      if (req !== ctx.extractSeq || location.href !== url)
+        return { error: 'Superseded extraction.' };
+      ctx.selectionScope = fromSelection;
+      ctx.spokenText = spokenText;
+      ctx.chunks = chunks;
+      ctx.textMap = textMap ?? null;
+      ctx.include = include;
+      ctx.cache = {
+        key,
         title,
         wordCount,
-        totalChunks: currentChunks.length,
-        chunkWordCounts: currentChunks.map((c) => c.wordCount),
-        scope: { kind: fromSelection ? 'selection' : 'page', wordCount },
-        excerpt: currentChunks[0]?.text,
-        startChunk:
-          message.startOffset === undefined
-            ? undefined
-            : Math.max(
-                0,
-                currentChunks.findIndex((c) => c.endOffset > message.startOffset!),
-              ),
+        totalChunks: chunks.length,
+        sourceElement,
+        sourceTextLength: sourceElement?.textContent?.length ?? null,
       };
+      useToolbarStore.setState({ toolbarVisible: true });
+      installAnnotations(req, source, chunks, fromSelection, highlight, textMap);
+      const startChunk =
+        message.startOffset === undefined
+          ? undefined
+          : Math.max(
+              0,
+              chunks.findIndex((c) => c.endOffset > message.startOffset!),
+            );
+      return reply(title, wordCount, chunks, { startChunk });
     }
-
-    case MSG.GET_CHUNK: {
-      const chunk = currentChunks[message.index];
-      if (!chunk) {
-        return { error: `Chunk ${message.index} not found` };
-      }
-      // DOM offsets only matter for highlighting in this tab.
-      const { index, text, startOffset, endOffset, wordCount } = chunk;
-      return { index, text, startOffset, endOffset, wordCount };
-    }
-
     case MSG.GET_PAGE_INFO: {
       const weread = isWeread() ? await extractWeread() : null;
-      const selected = weread ? null : getSelectedText();
-      const result = selected || weread ? null : extractContent();
-      const text = weread?.text ?? selected?.text ?? result?.textContent ?? '';
+      const sel = weread ? null : getSelectedText();
+      const res = sel || weread ? null : extractContent();
+      const text = weread?.text ?? sel?.text ?? res?.textContent ?? '';
       const wordCount = weread ? text.length : text.split(/\s+/).filter(Boolean).length;
-      const saved = await getProgress(window.location.href);
+      const saved = await getProgress(location.href);
       return {
         wordCount,
-        scope: { kind: selected ? 'selection' : 'page', wordCount },
+        scope: { kind: sel ? 'selection' : 'page', wordCount },
         excerpt: text.slice(0, 300),
-        savedChunk: selected ? undefined : saved?.chunkIndex,
-        savedTotal: selected ? undefined : saved?.totalChunks,
-        isPlaying: store.playbackStatus === 'playing',
-        currentChunk: store.currentChunkIndex,
-        totalChunks: currentChunks.length,
+        savedChunk: sel ? undefined : saved?.chunkIndex,
+        savedTotal: sel ? undefined : saved?.totalChunks,
+        isPlaying: store.snapshot.status === 'playing',
+        currentChunk: store.snapshot.currentChunkIndex,
+        totalChunks: ctx.chunks.length,
         readable: text.trim().length > 0,
       };
     }
     case MSG.PLAYBACK_PROGRESS: {
-      const progress = message.duration > 0 ? message.currentTime / message.duration : 0;
-      store._setProgress(message.chunkIndex, progress, message.currentTime);
-      const chunk = currentChunks[message.chunkIndex];
-      if (chunk) annotations?.highlightProgress(chunk, message.currentTime, message.duration);
-      // If playback was started outside the content toolbar, the local store
-      // may not have seen the loading state before progress starts arriving.
-      if (store.playbackStatus === 'loading' || store.playbackStatus === 'idle') {
-        store._setPlaybackStatus('playing');
-      }
+      store._setProgress(
+        message.chunkIndex,
+        message.duration > 0 ? message.currentTime / message.duration : 0,
+        message.currentTime,
+      );
+      const c = ctx.chunks[message.chunkIndex];
+      if (c) ctx.annotations?.highlightProgress(c, message.currentTime, message.duration);
+      if (store.snapshot.status === 'loading' || store.snapshot.status === 'idle')
+        store.setStatus('playing');
       return { ok: true };
     }
-
-    case MSG.PLAYBACK_STATE_CHANGED: {
+    case MSG.PLAYBACK_STATE_CHANGED:
       store._syncPlaybackState(message.state);
       return { ok: true };
-    }
-
-    case MSG.CHUNK_COMPLETE: {
-      useToolbarStore.setState({ currentChunkIndex: message.chunkIndex + 1 });
-      annotations?.clearAll();
+    case MSG.CHUNK_COMPLETE:
+      ctx.annotations?.clearAll();
       return { ok: true };
-    }
-
     case MSG.WORD_TIMING: {
-      const chunk = currentChunks[message.chunkIndex];
-      if (chunk) annotations?.highlightWord(chunk, message.word, message.wordIndex);
+      const c = ctx.chunks[message.chunkIndex];
+      if (c) ctx.annotations?.highlightWord(c, message.word, message.wordIndex);
       return { ok: true };
     }
-
-    case MSG.STOP: {
-      destroyPlaybackAnnotations();
-      cleanupNativeMediaDetection();
-      store._setPlaybackStatus('idle');
+    case MSG.STOP:
+      ctx.extractSeq++;
+      ctx.annotations?.destroy();
+      ctx.annotations = null;
+      ctx.mediaCleanup?.();
+      store.setStatus('idle');
       return { ok: true };
-    }
-
-    case MSG.GET_PAGE_URL: {
-      return window.location.href;
-    }
   }
-}
-
-function destroyPlaybackAnnotations(): void {
-  annotations?.destroy();
-  annotations = null;
-}
-
-async function initializePlaybackAnnotations(
-  source: Element | WereadChapter,
-  textMap?: TextMapResult,
-): Promise<void> {
-  const resolvedHighlight = resolveHighlightSettings(await getSettings());
-  destroyPlaybackAnnotations();
-  annotations = new PlaybackAnnotations(source, currentChunks, resolvedHighlight, {
-    isActive: () => {
-      const status = useToolbarStore.getState().playbackStatus;
-      return status === 'playing' || status === 'paused';
-    },
-    onSeek: (chunkIndex) => useToolbarStore.getState().seekToChunk(chunkIndex),
-    onOutsideSelection: selectionScope
-      ? (offset) => {
-          chrome.runtime.sendMessage({ type: MSG.PLAY, fromSelection: false, startOffset: offset });
-        }
-      : undefined,
-    onInvalidated: () => {
-      annotations = null;
-      useToolbarStore.getState().stop();
-      useToolbarStore.getState()._showToast('章节或排版已变化，请重新启动朗读。');
-    },
-  }, textMap);
-}
-
-/** Global offset of a DOM position in the text map of document.body. */
-function bodyTextOffset(container: Node, offset: number): number {
-  const prefix = document.createRange();
-  prefix.selectNodeContents(document.body);
-  prefix.setEnd(container, offset);
-  return prefix.toString().length;
-}
-
-/** Whether the live body still has the same text nodes, in the same order. */
-function isTextMapIntact(map: TextMapResult): boolean {
-  const live = buildTextNodeMap(document.body);
-  return (
-    live.text === map.text &&
-    live.entries.length === map.entries.length &&
-    live.entries.every((entry, index) => {
-      const cached = map.entries[index];
-      return entry.node === cached.node && entry.globalEnd === cached.globalEnd;
-    })
-  );
-}
-
-/** Drop everything from a standalone References/Bibliography/Footnotes block on. */
-function skipReferences(blocks: TextBlock[], enabled: boolean): TextBlock[] {
-  if (!enabled) return blocks;
-  const end = blocks.findIndex((b) => /^(?:References|Bibliography|Footnotes)$/i.test(b.text));
-  return end >= 0 ? blocks.slice(0, end) : blocks;
-}
-
-function spokenText(blocks: TextBlock[]): string {
-  return blocks.map((b) => b.text).join('\n\n');
 }

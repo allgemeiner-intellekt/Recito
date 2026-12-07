@@ -5,63 +5,81 @@ import type { WereadCaptureRequest, WereadCaptureResponse } from '@shared/messag
 export function installWereadCapture(): () => void {
   const original = Element.prototype.getBoundingClientRect;
   let seen = new WeakMap<Element, string>();
-  let snapshot: WereadCapture = { url: location.href, runs: [], width: 0, captureMs: 0, truncated: false };
+  const empty = (width = 0): WereadCapture => ({
+    url: location.href,
+    runs: [],
+    width,
+    captureMs: 0,
+    truncated: false,
+  });
+  let snapshot = empty();
   let capturing = false;
-  // Runtime imports can make CRXJS emit an async loader, missing the site's
-  // initial layout. Keep this document_start MAIN-world entry self-contained.
-  const requestType: WereadCaptureRequest['type'] = 'recito:weread:request';
-  const responseType: WereadCaptureResponse<WereadCapture>['type'] = 'recito:weread:response';
+  const reqType: WereadCaptureRequest['type'] = 'recito:weread:request';
+  const resType: WereadCaptureResponse<WereadCapture>['type'] = 'recito:weread:response';
 
-  Element.prototype.getBoundingClientRect = function() {
+  Element.prototype.getBoundingClientRect = function () {
     const rect = original.call(this);
-    // The site's layout collector measures this temporary element after fonts
-    // have loaded, before the DOM is removed. Other measurements pass through.
-    if (!capturing && (this.id === 'preRenderContainer' || this.classList.contains('preRenderContainer')) && rect.width > 0) {
+    if (
+      !capturing &&
+      (this.id === 'preRenderContainer' || this.classList.contains('preRenderContainer')) &&
+      rect.width > 0
+    ) {
       capturing = true;
       try {
-        const html = this.innerHTML;
-        const key = `${location.href}:${rect.width}:${rect.height}:${html}`;
+        const key = `${location.href}:${rect.width}:${rect.height}:${this.innerHTML}`;
         if (seen.get(this) !== key) {
-          // An empty or failed layout must not leave the previous chapter usable.
-          // Only the latest element/layout can reuse the global snapshot.
           seen = new WeakMap();
-          snapshot = { url: location.href, runs: [], width: rect.width, captureMs: 0, truncated: false };
+          snapshot = empty(rect.width);
           const start = performance.now();
           const runs: CapturedRun[] = [];
           const walker = document.createTreeWalker(this, NodeFilter.SHOW_TEXT);
           const range = document.createRange();
-          let node: Node | null;
           let truncated = false;
           let pendingSpace = false;
-          while ((node = walker.nextNode())) {
+          for (let node = walker.nextNode(); node && !truncated; node = walker.nextNode()) {
             const parent = node.parentElement;
-            if (!parent || parent.closest('style, script, noscript, .chapterTitle, [data-wr-id="chapterTitle"]')) continue;
+            if (
+              !parent ||
+              parent.closest('style, script, noscript, .chapterTitle, [data-wr-id="chapterTitle"]')
+            )
+              continue;
             const text = node.nodeValue ?? '';
-            // Standalone whitespace still carries word boundaries when its
-            // Range collapses; let it update pendingSpace like inline spaces.
-            for (let offset = 0; offset < text.length;) {
-              const character = String.fromCodePoint(text.codePointAt(offset)!);
-              range.setStart(node, offset);
-              range.setEnd(node, offset + character.length);
+            for (let off = 0; off < text.length; ) {
+              const ch = String.fromCodePoint(text.codePointAt(off)!);
+              range.setStart(node, off);
+              range.setEnd(node, off + ch.length);
               const box = range.getBoundingClientRect();
               if (box.width > 0 && box.height > 0) {
-                runs.push({ text: character, x: box.left - rect.left, y: box.top - rect.top,
-                  width: box.width, height: box.height, baseline: box.top - rect.top + box.height / 2,
-                  ...(pendingSpace ? { spaceBefore: true } : {}) });
+                runs.push({
+                  text: ch,
+                  x: box.left - rect.left,
+                  y: box.top - rect.top,
+                  width: box.width,
+                  height: box.height,
+                  baseline: box.top - rect.top + box.height / 2,
+                  ...(pendingSpace ? { spaceBefore: true } : {}),
+                });
                 pendingSpace = false;
-              } else if (/\s/.test(character)) pendingSpace = true;
-              offset += character.length;
-              if (runs.length >= 50000) { truncated = true; break; }
+              } else if (/\s/.test(ch)) pendingSpace = true;
+              off += ch.length;
+              if (runs.length >= 50000) {
+                truncated = true;
+                break;
+              }
             }
-            if (truncated) break;
           }
-          snapshot = { url: location.href, runs, width: rect.width, captureMs: performance.now() - start, truncated };
+          snapshot = {
+            url: location.href,
+            runs,
+            width: rect.width,
+            captureMs: performance.now() - start,
+            truncated,
+          };
           if (runs.length > 0) seen.set(this, key);
         }
       } catch {
         seen = new WeakMap();
-        snapshot = { url: location.href, runs: [], width: 0, captureMs: 0, truncated: false };
-        // Never interrupt the site's layout if capture fails.
+        snapshot = empty();
       } finally {
         capturing = false;
       }
@@ -70,12 +88,12 @@ export function installWereadCapture(): () => void {
   };
 
   const onRequest = () => {
-    const response: WereadCaptureResponse<WereadCapture> = { type: responseType, payload: snapshot };
-    document.dispatchEvent(new CustomEvent(responseType, { detail: JSON.stringify(response) }));
+    const response: WereadCaptureResponse<WereadCapture> = { type: resType, payload: snapshot };
+    document.dispatchEvent(new CustomEvent(resType, { detail: JSON.stringify(response) }));
   };
-  document.addEventListener(requestType, onRequest);
+  document.addEventListener(reqType, onRequest);
   return () => {
     Element.prototype.getBoundingClientRect = original;
-    document.removeEventListener(requestType, onRequest);
+    document.removeEventListener(reqType, onRequest);
   };
 }

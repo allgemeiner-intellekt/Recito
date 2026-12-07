@@ -1,4 +1,3 @@
-/** Chapter geometry captured during WeRead's DOM layout, in CSS pixels. */
 export interface CapturedRun {
   text: string;
   x: number;
@@ -6,7 +5,6 @@ export interface CapturedRun {
   width: number;
   height: number;
   baseline: number;
-  /** The source had whitespace whose DOM Range collapsed to zero width. */
   spaceBefore?: boolean;
 }
 
@@ -23,16 +21,29 @@ export interface PositionedRun extends CapturedRun {
   endOffset: number;
 }
 
-function needsWordSeparator(left: string, right: string): boolean {
-  if (!left || !right || /\s$/.test(left) || /^\s/.test(right)) return false;
-  return /[\p{Script=Latin}\p{N},.;:!?…)\]"”’]$/u.test(left)
-    && /^[\p{Script=Latin}\p{N}("“‘']/u.test(right);
+export function lowerBound<T>(items: T[], less: (item: T) => boolean): number {
+  let low = 0;
+  let high = items.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (less(items[mid])) low = mid + 1;
+    else high = mid;
+  }
+  return low;
 }
 
-/** Reconstruct reading order without inserting spaces between Chinese glyphs. */
+const needsWordSeparator = (left: string, right: string) =>
+  !!left &&
+  !!right &&
+  !/\s$/.test(left) &&
+  !/^\s/.test(right) &&
+  /[\p{Script=Latin}\p{N},.;:!?…)\]"”’]$/u.test(left) &&
+  /^[\p{Script=Latin}\p{N}("“‘']/u.test(right);
+
 export function assembleChapter(input: CapturedRun[]): { text: string; runs: PositionedRun[] } {
-  const ordered = input.map(run => ({ ...run, text: run.text.replace(/\u200b/g, '') }))
-    .filter(run => run.text.length > 0)
+  const ordered = input
+    .map((r) => ({ ...r, text: r.text.replace(/\u200b/g, '') }))
+    .filter((r) => r.text.length > 0)
     .sort((a, b) => a.baseline - b.baseline || a.x - b.x);
   const lines: CapturedRun[][] = [];
   for (const run of ordered) {
@@ -41,7 +52,9 @@ export function assembleChapter(input: CapturedRun[]): { text: string; runs: Pos
     else lines.push([run]);
   }
   const gaps = lines.slice(1).map((line, i) => line[0].baseline - lines[i][0].baseline);
-  const normalGap = gaps.length ? [...gaps].sort((a, b) => a - b)[Math.floor(gaps.length / 3)] : Infinity;
+  const normalGap = gaps.length
+    ? [...gaps].sort((a, b) => a - b)[Math.floor(gaps.length / 3)]
+    : Infinity;
   let text = '';
   const runs: PositionedRun[] = [];
   for (let i = 0; i < lines.length; i++) {
@@ -50,12 +63,16 @@ export function assembleChapter(input: CapturedRun[]): { text: string; runs: Pos
     else if (i > 0 && needsWordSeparator(text, line[0].text)) text += ' ';
     for (let j = 0; j < line.length; j++) {
       const run = line[j];
-      const previous = line[j - 1];
-      const sourceSpace = run.spaceBefore === true
-        && (/[\p{Script=Latin}\p{N}]$/u.test(text) || /^[\p{Script=Latin}\p{N}]/u.test(run.text));
-      const layoutSpace = previous && run.x - previous.x - previous.width > Math.min(run.height, previous.height) * 0.12
-        && needsWordSeparator(text, run.text);
-      if ((sourceSpace || layoutSpace) && text && !/\s$/.test(text) && !/^\s/.test(run.text)) text += ' ';
+      const prev = line[j - 1];
+      const sourceSpace =
+        run.spaceBefore === true &&
+        (/[\p{Script=Latin}\p{N}]$/u.test(text) || /^[\p{Script=Latin}\p{N}]/u.test(run.text));
+      const layoutSpace =
+        !!prev &&
+        run.x - prev.x - prev.width > Math.min(run.height, prev.height) * 0.12 &&
+        needsWordSeparator(text, run.text);
+      if ((sourceSpace || layoutSpace) && text && !/\s$/.test(text) && !/^\s/.test(run.text))
+        text += ' ';
       const startOffset = text.length;
       text += run.text;
       runs.push({ ...run, startOffset, endOffset: text.length });

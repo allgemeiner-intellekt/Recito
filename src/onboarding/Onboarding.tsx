@@ -1,10 +1,33 @@
 import React, { useState } from 'react';
-import { useTheme } from '@shared/useTheme';
+import { useTheme } from '@shared/theme';
 import { getSettings, saveSettings } from '@shared/storage';
 import { ProviderForm } from '../ui/ProviderForm';
 import { VoiceGrid, useVoiceSample, SAMPLE_TEXT } from '../ui/VoiceGrid';
 import { usePreferences, useVoices } from '../ui/usePreferences';
 import { Icon } from '../ui/Icon';
+
+const STEPS = [
+  [
+    'Connect a provider',
+    'A voice for your reading',
+    'Connect your own provider. Your key stays in this browser.',
+  ],
+  ['Pick a voice', 'Pick a voice', 'Try a few. You can change this any time.'],
+  ['Listen', 'Hear it for yourself', 'Listen while your eyes follow the words.'],
+] as const;
+
+const Tips = () => (
+  <div style={{ marginTop: 22 }} className="muted">
+    <div className="row compact">
+      <span>Start or pause from any page</span>
+      <kbd>Alt Shift Space</kbd>
+    </div>
+    <div className="row compact">Click text while reading to jump there.</div>
+    <div className="row compact">
+      Pin Recito in Chrome's extensions menu to keep the icon close.
+    </div>
+  </div>
+);
 
 export function Onboarding() {
   useTheme();
@@ -14,40 +37,46 @@ export function Onboarding() {
   const { voices } = useVoices(active);
   const sample = useVoiceSample();
   const finish = async () => {
-    const current = await getSettings();
-    await saveSettings({ ...current, onboardingComplete: true });
+    sample.stop();
+    await saveSettings({ ...(await getSettings()), onboardingComplete: true });
     setComplete(true);
   };
+  const [, title, lede] = complete
+    ? ['', "You're ready to read", 'Open an article and press the Recito icon to listen.']
+    : STEPS[step];
+
   return (
     <div className="setup">
-      <div className="setup-in">
+      <div>
         <span className="wm" style={{ fontSize: 24 }}>
           Recito
         </span>
         <ol className="steps" aria-label="Setup progress">
-          {['Connect a provider', 'Pick a voice', 'Listen'].map((title, i) => (
+          {STEPS.map(([label], i) => (
             <li
-              key={title}
+              key={label}
               className={step > i ? 'done' : ''}
               aria-current={step === i ? 'step' : undefined}
             >
-              {i + 1} · {title}
+              {i + 1} · {label}
             </li>
           ))}
         </ol>
+        <h1>{title}</h1>
+        <p className="lede">{lede}</p>
         {complete ? (
           <>
-            <h1>You're ready to read</h1>
-            <p className="lede">Open an article and press the Recito icon to listen.</p>
             <Tips />
-            <button className="btn primary" onClick={() => window.close()}>
+            <button
+              className="btn primary"
+              style={{ marginTop: 18 }}
+              onClick={() => window.close()}
+            >
               Done
             </button>
           </>
         ) : step === 0 ? (
           <>
-            <h1>A voice for your reading</h1>
-            <p className="lede">Connect your own provider. Your key stays in this browser.</p>
             <ProviderForm
               allowSaveAnyway={false}
               onSaved={async () => {
@@ -55,7 +84,7 @@ export function Onboarding() {
                 setStep(1);
               }}
             />
-            <div className="setup-foot">
+            <div className="stack" style={{ marginTop: 22 }}>
               <button className="link" onClick={finish}>
                 Skip for now
               </button>
@@ -63,16 +92,14 @@ export function Onboarding() {
           </>
         ) : step === 1 ? (
           <>
-            <h1>Pick a voice</h1>
-            <p className="lede">Try a few. You can change this any time.</p>
             <div className="card">
               <VoiceGrid
                 config={active}
                 selected={settings.activeVoiceId}
-                onSelect={(id) => update({ activeVoiceId: id })}
+                onSelect={(activeVoiceId) => update({ activeVoiceId })}
               />
             </div>
-            <div className="setup-foot">
+            <div className="stack" style={{ marginTop: 22 }}>
               <button className="btn" onClick={() => setStep(0)}>
                 Back
               </button>
@@ -94,21 +121,19 @@ export function Onboarding() {
           </>
         ) : (
           <>
-            <h1>Hear it for yourself</h1>
-            <p className="lede">Listen while your eyes follow the words.</p>
-            <div className={`sample ${sample.playing ? 'live' : ''}`}>
-              {SAMPLE_TEXT.split(/\s+/).map((word, i) => (
+            <div className={`preview sample ${sample.playing ? 'live' : ''}`}>
+              {SAMPLE_TEXT.split(/\s+/).map((w, i) => (
                 <React.Fragment key={i}>
-                  <span className={sample.word === i ? 'on' : ''}>{word}</span>{' '}
+                  <span className={sample.word === i ? 'w' : ''}>{w}</span>{' '}
                 </React.Fragment>
               ))}
             </div>
             {sample.error && (
-              <p role="alert" className="error-text">
+              <p role="alert" className="err">
                 {sample.error}
               </p>
             )}
-            <div className="setup-foot">
+            <div className="stack" style={{ marginTop: 22 }}>
               <button
                 className="btn"
                 onClick={() => {
@@ -121,14 +146,15 @@ export function Onboarding() {
               <button
                 className="btn primary"
                 disabled={sample.busy || !active || !voices.length}
-                onClick={() => {
-                  if (sample.playing) sample.stop();
-                  else if (active)
-                    void sample.play(
-                      active,
-                      voices.find((v) => v.id === settings.activeVoiceId) ?? voices[0],
-                    );
-                }}
+                onClick={() =>
+                  sample.playing
+                    ? sample.stop()
+                    : active &&
+                      void sample.play(
+                        active,
+                        voices.find((v) => v.id === settings.activeVoiceId) ?? voices[0],
+                      )
+                }
               >
                 <Icon name={sample.playing ? 'pause' : 'play'} size={18} />
                 {sample.busy
@@ -137,23 +163,10 @@ export function Onboarding() {
                     ? 'Stop sample'
                     : 'Listen to a sample'}
               </button>
-              <button
-                className="btn"
-                disabled={!sample.heard}
-                onClick={() => {
-                  sample.stop();
-                  void finish();
-                }}
-              >
+              <button className="btn" disabled={!sample.heard} onClick={finish}>
                 Finish setup
               </button>
-              <button
-                className="link"
-                onClick={() => {
-                  sample.stop();
-                  void finish();
-                }}
-              >
+              <button className="link" onClick={finish}>
                 Skip for now
               </button>
             </div>
@@ -162,17 +175,5 @@ export function Onboarding() {
         )}
       </div>
     </div>
-  );
-}
-function Tips() {
-  return (
-    <ul className="tips">
-      <li>
-        <span>Start or pause from any page</span>
-        <kbd>Alt Shift Space</kbd>
-      </li>
-      <li>Click text while reading to jump there.</li>
-      <li>Pin Recito in Chrome's extensions menu to keep the icon close.</li>
-    </ul>
   );
 }

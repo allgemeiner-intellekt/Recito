@@ -1,19 +1,12 @@
-import type { ProviderConfig, SynthesisOptions, Voice } from '@shared/types';
-import { ApiError } from '@shared/api-error';
-import { withTimeoutSignal } from '@shared/abort';
+import type { ProviderConfig, SynthesisOptions, TTSProvider, Voice } from '@shared/types';
+import { ApiError, fetchOk } from '@shared/api-error';
 
 export function buildOpenAICompatibleUrl(baseUrl: string, path: string): string {
-  const trimmedBaseUrl = baseUrl.trim().replace(/\/+$/, '');
-  const baseWithVersion = /\/v1$/i.test(trimmedBaseUrl) ? trimmedBaseUrl : `${trimmedBaseUrl}/v1`;
-  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
-
-  return `${baseWithVersion}${normalizedPath}`;
+  const trimmed = baseUrl.trim().replace(/\/+$/, '');
+  const versioned = /\/v1$/i.test(trimmed) ? trimmed : `${trimmed}/v1`;
+  return `${versioned}${path.startsWith('/') ? path : `/${path}`}`;
 }
 
-/**
- * Request complete MP3 audio from an OpenAI-compatible `/audio/speech` endpoint.
- * `checkAudioType` rejects responses not labelled as audio before they are saved or played.
- */
 export async function synthesizeSpeech(
   baseUrl: string,
   model: string,
@@ -23,15 +16,12 @@ export async function synthesizeSpeech(
   options: SynthesisOptions | undefined,
   checkAudioType: boolean,
 ): Promise<ArrayBuffer> {
-  let response: Response;
-  try {
-    response = await fetch(buildOpenAICompatibleUrl(baseUrl, '/audio/speech'), {
-      signal: withTimeoutSignal(options?.signal, 30_000),
+  const response = await fetchOk(
+    buildOpenAICompatibleUrl(baseUrl, '/audio/speech'),
+    {
       method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${config.apiKey}`,
-        'Content-Type': 'application/json',
-      },
+      signal: options?.signal,
+      headers: { Authorization: `Bearer ${config.apiKey}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
         model,
         input: text,
@@ -39,14 +29,15 @@ export async function synthesizeSpeech(
         response_format: 'mp3',
         speed: options?.speed ?? 1.0,
       }),
-    });
-  } catch (err) {
-    throw ApiError.fromNetworkError(err, config.providerId);
-  }
-  if (!response.ok) throw await ApiError.fromResponse(response, config.providerId);
-
+    },
+    config.providerId,
+  );
   const contentType = response.headers.get('content-type') ?? '';
-  if (checkAudioType && !contentType.includes('audio/') && !contentType.includes('application/octet-stream')) {
+  if (
+    checkAudioType &&
+    !contentType.includes('audio/') &&
+    !contentType.includes('application/octet-stream')
+  ) {
     throw new ApiError(
       `Unexpected response type: ${contentType || 'unknown'}`,
       response.status,
@@ -56,3 +47,34 @@ export async function synthesizeSpeech(
   }
   return response.arrayBuffer();
 }
+
+export const customProvider: TTSProvider = {
+  id: 'custom',
+  name: 'Custom (OpenAI-compatible)',
+
+  async listVoices(config) {
+    if (!config.baseUrl) return [];
+    try {
+      const res = await fetch(buildOpenAICompatibleUrl(config.baseUrl, '/audio/voices'), {
+        headers: { Authorization: `Bearer ${config.apiKey}` },
+      });
+      if (!res.ok) return [];
+      const data = await res.json();
+      return (data.voices ?? []).map((v: { id: string; name?: string }) => ({
+        id: v.id,
+        name: v.name ?? v.id,
+      }));
+    } catch {
+      return [];
+    }
+  },
+
+  async synthesize(text, voice, config, options) {
+    if (!config.baseUrl) throw new Error('Custom provider requires a baseUrl.');
+    const model = (config.extraParams?.model as string) ?? 'tts-1';
+    return {
+      audioData: await synthesizeSpeech(config.baseUrl, model, text, voice, config, options, true),
+      format: 'mp3',
+    };
+  },
+};

@@ -1,119 +1,119 @@
 /* eslint-disable jsx-a11y/no-noninteractive-element-interactions -- The region delegates Escape and hover; native controls receive keyboard focus. */
-import { PROVIDER_LIST } from '@providers/registry';
 import React, { useEffect, useRef, useState } from 'react';
 import { useToolbarStore } from '../state/store';
-import { useShallow } from 'zustand/shallow';
-import {
-  usePreferences,
-  useVoices,
-  useHealth,
-  readyKeyCount,
-  sessionProvider,
-} from '../../ui/usePreferences';
+import { useSessionVoice } from '../../ui/usePreferences';
 import { Icon } from '../../ui/Icon';
-import { ErrorCard, SpeedControl, SpeedPresets } from '../../ui/controls';
+import { ErrorCard, TimeRow, VoiceSpeedRows } from '../../ui/controls';
 import { getProviderSpeedRange, SPEED_PRESETS, formatSpeed } from '@shared/constants';
-import { formatTime, readingTimes, progressFraction } from '@shared/playback-copy';
+import { readingTimes, progressFraction } from '@shared/playback-copy';
 import { MSG, sendMessage } from '@shared/messages';
 import { useDrag } from './useDrag';
 
+const PLAY_LABELS: Record<string, string> = {
+  loading: 'Preparing voice',
+  playing: 'Pause',
+  error: 'Try again',
+};
+
 export function FloatingToolbar() {
-  const store = useToolbarStore(
-    useShallow((s) => ({
-      visible: s.toolbarVisible,
-      expanded: s.expanded,
-      toast: s.toastMessage,
-      state: s.snapshot,
-    })),
+  const store = useToolbarStore();
+  const state = store.snapshot;
+  const { settings, providerId, footerSummary, voiceSpeedProps, update } = useSessionVoice(
+    state,
+    state.status !== 'idle',
   );
-  const actions = useToolbarStore.getState();
-  const { settings, providers, active: defaultProvider, update } = usePreferences();
-  const state = store.state;
-  const active = sessionProvider(state, providers, defaultProvider);
-  const group =
-    state.status !== 'idle' && state.providerGroup
-      ? state.providerGroup
-      : settings.activeProviderGroup;
-  const providerId =
-    state.status !== 'idle'
-      ? (state.providerId ?? active?.providerId ?? null)
-      : (active?.providerId ?? null);
-  const { voices } = useVoices(active);
-  const { health } = useHealth();
-  const [hover, setHover] = useState(false);
-  const [focus, setFocus] = useState(false);
-  const [tucked, setTucked] = useState(false);
-  const [away, setAway] = useState(false);
-  useEffect(() => {
-    const listener = (e: Event) => setAway((e as CustomEvent<boolean>).detail);
-    window.addEventListener('recito:reading-visibility', listener);
-    return () => window.removeEventListener('recito:reading-visibility', listener);
-  }, []);
-  const [slow, setSlow] = useState(false);
+  const [ui, setUi] = useState({
+    hover: false,
+    focus: false,
+    tucked: false,
+    away: false,
+    slow: false,
+  });
   const ref = useRef<HTMLDivElement>(null);
   const { style, onPointerDown } = useDrag(settings, update);
-  const notice = store.toast ?? state.notice;
+  const notice = store.toastMessage ?? state.notice;
+
   useEffect(() => {
-    if (
-      !['playing', 'loading'].includes(state.status) ||
-      store.expanded ||
-      notice ||
-      slow ||
-      hover ||
-      focus ||
-      !settings.tuckWhilePlaying
-    ) {
-      setTucked(false);
+    const onVis = (e: Event) => setUi((s) => ({ ...s, away: (e as CustomEvent<boolean>).detail }));
+    window.addEventListener('recito:reading-visibility', onVis);
+    return () => window.removeEventListener('recito:reading-visibility', onVis);
+  }, []);
+
+  useEffect(() => {
+    const canTuck =
+      (state.status === 'playing' || state.status === 'loading') &&
+      !store.expanded &&
+      !notice &&
+      !ui.slow &&
+      !ui.hover &&
+      !ui.focus &&
+      settings.tuckWhilePlaying;
+    if (!canTuck) {
+      if (ui.tucked) setUi((s) => ({ ...s, tucked: false }));
       return;
     }
-    if (tucked) return;
-    const timer = setTimeout(() => setTucked(true), 2600);
-    return () => clearTimeout(timer);
-  }, [state.status, store.expanded, notice, slow, hover, focus, settings.tuckWhilePlaying, tucked]);
+    if (ui.tucked) return;
+    const t = setTimeout(() => setUi((s) => ({ ...s, tucked: true })), 2600);
+    return () => clearTimeout(t);
+  }, [
+    state.status,
+    store.expanded,
+    notice,
+    ui.slow,
+    ui.hover,
+    ui.focus,
+    ui.tucked,
+    settings.tuckWhilePlaying,
+  ]);
+
   useEffect(() => {
-    setSlow(false);
+    setUi((s) => ({ ...s, slow: false }));
     if (state.status !== 'loading') return;
-    const timer = setTimeout(() => setSlow(true), 2500);
-    return () => clearTimeout(timer);
+    const t = setTimeout(() => setUi((s) => ({ ...s, slow: true })), 2500);
+    return () => clearTimeout(t);
   }, [state.status]);
-  if (!store.visible) return null;
+
+  if (!store.toolbarVisible) return null;
   const times = readingTimes(state);
   const range = getProviderSpeedRange(providerId);
-  const primary = () =>
-    state.status === 'error'
-      ? sendMessage({ type: MSG.RETRY })
-      : state.status === 'playing'
-        ? actions.pause()
+  const tucked =
+    ui.tucked &&
+    !ui.slow &&
+    !notice &&
+    !store.expanded &&
+    (state.status === 'playing' || state.status === 'loading');
+
+  const primary = () => {
+    if (state.status === 'error') return void sendMessage({ type: MSG.RETRY });
+    const next =
+      state.status === 'playing'
+        ? [MSG.PAUSE, 'paused']
         : state.status === 'paused'
-          ? actions.resume()
-          : actions.play();
-  // Escape and hover are delegated here; only the native controls receive keyboard focus.
+          ? [MSG.RESUME, 'playing']
+          : [MSG.PLAY, 'loading'];
+    void sendMessage({ type: next[0] as typeof MSG.PLAY | typeof MSG.PAUSE | typeof MSG.RESUME });
+    store.setStatus(next[1] as typeof state.status);
+  };
+
   return (
     <div
       role="region"
       aria-label="Recito player"
       ref={ref}
       className="rp"
-      data-layout="rail"
       data-side={settings.playerPosition === 'rail-left' ? 'left' : 'right'}
       data-status={state.status}
-      data-tucked={
-        tucked &&
-        !slow &&
-        !notice &&
-        !store.expanded &&
-        (state.status === 'playing' || state.status === 'loading')
-      }
+      data-tucked={tucked}
       style={style}
-      onMouseEnter={() => setHover(true)}
-      onMouseLeave={() => setHover(false)}
-      onFocusCapture={() => setFocus(true)}
-      onBlurCapture={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget)) setFocus(false);
-      }}
+      onMouseEnter={() => setUi((s) => ({ ...s, hover: true }))}
+      onMouseLeave={() => setUi((s) => ({ ...s, hover: false }))}
+      onFocusCapture={() => setUi((s) => ({ ...s, focus: true }))}
+      onBlurCapture={(e) =>
+        !e.currentTarget.contains(e.relatedTarget) && setUi((s) => ({ ...s, focus: false }))
+      }
       onKeyDown={(e) => {
         if (e.key === 'Escape' && store.expanded) {
-          actions.setExpanded(false);
+          useToolbarStore.setState({ expanded: false });
           e.stopPropagation();
           ref.current?.querySelector<HTMLButtonElement>('.rp-more')?.focus();
         }
@@ -129,15 +129,7 @@ export function FloatingToolbar() {
         <button
           className="rp-play"
           disabled={state.status === 'loading'}
-          aria-label={
-            state.status === 'loading'
-              ? 'Preparing voice'
-              : state.status === 'playing'
-                ? 'Pause'
-                : state.status === 'error'
-                  ? 'Try again'
-                  : 'Play'
-          }
+          aria-label={PLAY_LABELS[state.status] ?? 'Play'}
           style={{ '--p': progressFraction(state) } as React.CSSProperties}
           onClick={primary}
         >
@@ -145,117 +137,100 @@ export function FloatingToolbar() {
             <Icon name={state.status === 'playing' ? 'pause' : 'play'} />
           </i>
         </button>
-        <span className="rp-time">{Math.max(1, Math.ceil(times.remaining / 60))} min</span>
+        <span className="muted" style={{ fontSize: 11, fontWeight: 600, margin: '3px 0 4px' }}>
+          {Math.max(1, Math.ceil(times.remaining / 60))} min
+        </span>
         <div
           className="rp-extra"
-          {...({ inert: tucked ? '' : undefined } as React.HTMLAttributes<HTMLDivElement>)}
+          {...({ inert: ui.tucked ? '' : undefined } as React.HTMLAttributes<HTMLDivElement>)}
         >
           <div>
-            <button className="rp-btn" aria-label="Skip back" onClick={actions.skipBackward}>
+            <button
+              className="icon-btn rp-btn"
+              aria-label="Skip back"
+              onClick={() => void sendMessage({ type: MSG.SKIP_BACKWARD })}
+            >
               <Icon name="back" />
             </button>
-            <button className="rp-btn" aria-label="Skip forward" onClick={actions.skipForward}>
+            <button
+              className="icon-btn rp-btn"
+              aria-label="Skip forward"
+              onClick={() => void sendMessage({ type: MSG.SKIP_FORWARD })}
+            >
               <Icon name="fwd" />
             </button>
-            <div className="rp-sep" />
             <button
-              className="rp-btn rp-speed"
+              className="icon-btn rp-btn"
               aria-label="Cycle reading speed"
               disabled={!range}
-              title={!range ? 'Xiaomi MiMo does not support speed control' : 'Change speed'}
+              title={range ? 'Change speed' : 'Xiaomi MiMo does not support speed control'}
               onClick={() => {
                 const presets = SPEED_PRESETS.filter((n) => n >= range!.min && n <= range!.max);
-                actions.setSpeed(presets[(presets.indexOf(state.speed) + 1) % presets.length]);
+                voiceSpeedProps.onSpeed(
+                  presets[(presets.indexOf(voiceSpeedProps.speed) + 1) % presets.length],
+                );
               }}
             >
-              {formatSpeed(state.speed)}
+              {formatSpeed(voiceSpeedProps.speed)}
             </button>
             <button
-              className="rp-btn rp-more"
+              className="icon-btn rp-btn rp-more"
               aria-label="Player settings"
               aria-expanded={store.expanded}
-              onClick={actions.toggleExpanded}
+              onClick={() => useToolbarStore.setState((s) => ({ expanded: !s.expanded }))}
             >
               <Icon name="chev" />
             </button>
-            <button className="rp-btn" aria-label="Close player" onClick={actions.stop}>
+            <button className="icon-btn rp-btn" aria-label="Close player" onClick={store.stop}>
               <Icon name="close" />
             </button>
           </div>
         </div>
       </div>
-      {away && (state.status === 'playing' || state.status === 'paused') && (
+      {ui.away && (state.status === 'playing' || state.status === 'paused') && (
         <button
           className="btn sm rp-return"
-          style={{ position: 'fixed' }}
-          onClick={() => {
-            window.dispatchEvent(new Event('recito:return'));
-          }}
+          onClick={() => window.dispatchEvent(new Event('recito:return'))}
         >
           Back to the sentence being read
         </button>
       )}
       <div className="rp-fly">
         {state.error && <ErrorCard player error={state.error} providerName={state.providerName} />}
-        {!state.error && (notice || slow) && (
-          <div className="rp-note rp-card" role="status">
+        {!state.error && (notice || ui.slow) && (
+          <div className="callout card float" role="status">
             <Icon name="info" />
             <div>
-              <b>{slow ? 'Preparing your voice' : notice}</b>
-              {slow && <p>Your provider is taking a little longer. Your place is saved.</p>}
+              <b>{ui.slow ? 'Preparing your voice' : notice}</b>
+              {ui.slow && <p>Your provider is taking a little longer. Your place is saved.</p>}
             </div>
           </div>
         )}
         {store.expanded && (
-          <section className="rp-panel rp-card" aria-label="Player settings">
-            <div className="rp-title">
+          <section className="card float" style={{ padding: 14 }} aria-label="Player settings">
+            <div style={{ font: '600 15px/1.3 var(--serif)' }}>
               {state.scope?.kind === 'selection'
                 ? 'Reading selected text'
                 : 'Reading the whole page'}
             </div>
-            <div className="rp-sub">
+            <div className="muted" style={{ marginTop: 2 }}>
               {state.scope?.wordCount ?? 0} words · about {Math.max(1, Math.ceil(times.total / 60))}{' '}
               min
             </div>
             <input
-              className="rp-seek"
+              style={{ margin: '12px 0 2px' }}
               aria-label="Reading position"
               type="range"
               min="0"
               max={Math.max(0, state.totalChunks - 1)}
               value={state.currentChunkIndex}
-              onChange={(e) => actions.seekToChunk(+e.target.value)}
+              onChange={(e) => store.seekToChunk(+e.target.value)}
             />
-            <div className="rp-times">
-              <span>{formatTime(times.elapsed)}</span>
-              <span>−{formatTime(times.remaining)}</span>
+            <TimeRow elapsed={times.elapsed} remaining={times.remaining} />
+            <div style={{ marginTop: 10 }}>
+              <VoiceSpeedRows idPrefix="rail" presets {...voiceSpeedProps} />
             </div>
-            <div className="rp-row">
-              <span>Speed</span>
-              <SpeedControl
-                speed={state.speed}
-                providerId={providerId}
-                onChange={actions.setSpeed}
-              />
-            </div>
-            <SpeedPresets speed={state.speed} providerId={providerId} onChange={actions.setSpeed} />
-            <div className="rp-row">
-              <label htmlFor="rail-voice">Voice</label>
-              <select
-                id="rail-voice"
-                disabled={!active}
-                className="sel"
-                value={state.voiceId ?? settings.activeVoiceId ?? voices[0]?.id ?? ''}
-                onChange={(e) => sendMessage({ type: MSG.SET_VOICE, voiceId: e.target.value })}
-              >
-                {voices.map((v) => (
-                  <option key={v.id} value={v.id}>
-                    {v.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="rp-row">
+            <div className="row compact">
               <label htmlFor="rail-volume">Volume</label>
               <input
                 id="rail-volume"
@@ -264,10 +239,12 @@ export function FloatingToolbar() {
                 max="1"
                 step=".05"
                 value={state.volume}
-                onChange={(e) => actions.setVolume(+e.target.value)}
+                onChange={(e) =>
+                  void sendMessage({ type: MSG.SET_VOLUME, volume: +e.target.value })
+                }
               />
             </div>
-            <div className="rp-row">
+            <div className="row compact">
               <label htmlFor="rail-follow">Follow along</label>
               <input
                 id="rail-follow"
@@ -277,11 +254,8 @@ export function FloatingToolbar() {
                 onChange={(e) => update({ followAlong: e.target.checked })}
               />
             </div>
-            <div className="rp-foot">
-              <span>
-                {state.providerName ?? PROVIDER_LIST.find((p) => p.id === active?.providerId)?.name}{' '}
-                · {readyKeyCount(providers, group, health)} keys ready
-              </span>
+            <div className="foot" style={{ borderTop: '1px solid var(--line)', paddingTop: 10 }}>
+              <span>{footerSummary}</span>
               <button className="link" onClick={() => sendMessage({ type: MSG.OPEN_OPTIONS })}>
                 Settings
               </button>

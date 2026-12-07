@@ -1,18 +1,32 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  deleteProvider, getActiveProvider, getProviders,
-  getSettings, saveProvider, setActiveProviderGroup,
+  deleteProvider,
+  getActiveProvider,
+  getProviders,
+  getSettings,
+  saveProvider,
+  setActiveProviderGroup,
 } from './storage';
 import { DEFAULT_SETTINGS } from './constants';
 import { getNextCandidate, markFailed, resetAllHealth } from '../background/failover';
 import { ApiError } from './api-error';
 import type { ProviderConfig } from './types';
+import { stubChromeStorage } from '../test-utils';
 
 let data: Record<string, unknown>;
 const retired: ProviderConfig[] = ['groq', 'elevenlabs'].map((providerId) => ({
-  id: providerId, providerId, name: providerId, apiKey: 'saved-key-to-retain',
+  id: providerId,
+  providerId,
+  name: providerId,
+  apiKey: 'saved-key-to-retain',
 }));
-const mimo: ProviderConfig = { id: 'mimo', providerId: 'mimo', name: 'MiMo', apiKey: 'mimo-key', extraParams: { model: 'mimo-v2.5-tts' } };
+const mimo: ProviderConfig = {
+  id: 'mimo',
+  providerId: 'mimo',
+  name: 'MiMo',
+  apiKey: 'mimo-key',
+  extraParams: { model: 'mimo-v2.5-tts' },
+};
 
 beforeEach(() => {
   resetAllHealth();
@@ -20,25 +34,31 @@ beforeEach(() => {
     'ir-providers': [...retired, mimo],
     'ir-settings': { ...DEFAULT_SETTINGS, activeProviderGroup: 'groq', activeVoiceId: 'autumn' },
   };
-  vi.stubGlobal('chrome', {
-    storage: { local: {
-      get: vi.fn(async (key: string) => structuredClone({ [key]: data[key] })),
-      set: vi.fn(async (values: Record<string, unknown>) => { Object.assign(data, structuredClone(values)); }),
-    } },
-  });
+  stubChromeStorage(data);
 });
 
 describe('retired provider configurations', () => {
-  it.each(['groq', 'elevenlabs'])('clears the active %s selection without deleting keys or picking a replacement', async (providerId) => {
-    data['ir-settings'] = { ...DEFAULT_SETTINGS, activeProviderGroup: providerId, activeVoiceId: 'old-voice' };
-    expect(await getSettings()).toMatchObject({ activeProviderGroup: null, activeVoiceId: null });
-    expect(await getActiveProvider()).toBeNull();
-    expect(await getProviders()).toEqual([...retired, mimo]);
-    expect(data['ir-settings']).toMatchObject({ activeProviderGroup: null, activeVoiceId: null });
-  });
+  it.each(['groq', 'elevenlabs'])(
+    'clears the active %s selection without deleting keys or picking a replacement',
+    async (providerId) => {
+      data['ir-settings'] = {
+        ...DEFAULT_SETTINGS,
+        activeProviderGroup: providerId,
+        activeVoiceId: 'old-voice',
+      };
+      expect(await getSettings()).toMatchObject({ activeProviderGroup: null, activeVoiceId: null });
+      expect(await getActiveProvider()).toBeNull();
+      expect(await getProviders()).toEqual([...retired, mimo]);
+      expect(data['ir-settings']).toMatchObject({ activeProviderGroup: null, activeVoiceId: null });
+    },
+  );
 
   it('handles the legacy config-ID setting without reactivating a retired adapter', async () => {
-    data['ir-settings'] = { ...DEFAULT_SETTINGS, activeProviderId: 'groq', activeVoiceId: 'old-voice' };
+    data['ir-settings'] = {
+      ...DEFAULT_SETTINGS,
+      activeProviderId: 'groq',
+      activeVoiceId: 'old-voice',
+    };
     expect(await getSettings()).toMatchObject({ activeProviderGroup: null, activeVoiceId: null });
     expect(data['ir-settings']).not.toHaveProperty('activeProviderId');
   });
@@ -49,9 +69,17 @@ describe('retired provider configurations', () => {
   });
 
   it('keeps supported playback groups available, including custom endpoints', async () => {
-    const custom = { ...mimo, id: 'custom', providerId: 'custom', baseUrl: 'https://example.com/v1/' };
+    const custom = {
+      ...mimo,
+      id: 'custom',
+      providerId: 'custom',
+      baseUrl: 'https://example.com/v1/',
+    };
     await saveProvider(custom);
-    for (const [group, config] of [['mimo', mimo], ['custom:https://example.com/v1', custom]] as const) {
+    for (const [group, config] of [
+      ['mimo', mimo],
+      ['custom:https://example.com/v1', custom],
+    ] as const) {
       await setActiveProviderGroup(group, 'voice');
       expect(await getActiveProvider()).toEqual(config);
     }
@@ -72,23 +100,37 @@ describe('maintained provider failover', () => {
     await saveProvider(second);
     await saveProvider(third);
     markFailed(second.id, new ApiError('rate limit', 429, 'mimo', true));
-    const session = { config: mimo, providerId: 'mimo', voice: { id: 'voice', name: 'Voice' }, generation: 1 };
+    const session = {
+      config: mimo,
+      providerId: 'mimo',
+      voice: { id: 'voice', name: 'Voice' },
+      generation: 1,
+    };
     expect(await getNextCandidate(session, mimo.id)).toEqual(third);
   });
 
   it('never selects another retired account even for a stale session', async () => {
     await saveProvider({ ...retired[0], id: 'groq-second' });
-    const session = { config: retired[0], providerId: 'groq', voice: { id: 'voice', name: 'Voice' }, generation: 1 };
+    const session = {
+      config: retired[0],
+      providerId: 'groq',
+      voice: { id: 'voice', name: 'Voice' },
+      generation: 1,
+    };
     expect(await getNextCandidate(session, retired[0].id)).toBeNull();
   });
 });
 
-
 describe('MiMo configuration migration', () => {
   it.each([undefined, {}, { model: 'mimo-v2-tts', other: 'retain' }, { model: 'mimo-v2.5-tts' }])(
-    'migrates saved official params %j before direct playback and editing', async (extraParams) => {
+    'migrates saved official params %j before direct playback and editing',
+    async (extraParams) => {
       data['ir-providers'] = [{ ...mimo, extraParams }];
-      data['ir-settings'] = { ...DEFAULT_SETTINGS, activeProviderGroup: 'mimo', activeVoiceId: 'default_en' };
+      data['ir-settings'] = {
+        ...DEFAULT_SETTINGS,
+        activeProviderGroup: 'mimo',
+        activeVoiceId: 'default_en',
+      };
       const migrated = { ...mimo, extraParams: { ...extraParams, model: 'mimo-v2.5-tts' } };
       expect(await getActiveProvider()).toEqual(migrated);
       expect(await getProviders()).toEqual([migrated]);
@@ -102,13 +144,26 @@ describe('MiMo configuration migration', () => {
   );
 
   it('normalizes official configurations on save without losing the key or other params', async () => {
-    await saveProvider({ ...mimo, baseUrl: 'https://api.xiaomimimo.com/v1/', extraParams: { model: 'mimo-v2-tts', other: 1 } });
-    expect(await getProviders()).toContainEqual({ ...mimo, baseUrl: 'https://api.xiaomimimo.com/v1/', extraParams: { model: 'mimo-v2.5-tts', other: 1 } });
+    await saveProvider({
+      ...mimo,
+      baseUrl: 'https://api.xiaomimimo.com/v1/',
+      extraParams: { model: 'mimo-v2-tts', other: 1 },
+    });
+    expect(await getProviders()).toContainEqual({
+      ...mimo,
+      baseUrl: 'https://api.xiaomimimo.com/v1/',
+      extraParams: { model: 'mimo-v2.5-tts', other: 1 },
+    });
   });
 
   it.each([undefined, 'mimo-v2-tts', 'service-specific-model'])(
-    'preserves compatible endpoint model %s including its historical default', async (model) => {
-      const custom = { ...mimo, baseUrl: 'https://compatible.example/v1', extraParams: model ? { model } : undefined };
+    'preserves compatible endpoint model %s including its historical default',
+    async (model) => {
+      const custom = {
+        ...mimo,
+        baseUrl: 'https://compatible.example/v1',
+        extraParams: model ? { model } : undefined,
+      };
       data['ir-providers'] = [custom];
       const expected = { ...custom, extraParams: { model: model ?? 'mimo-v2-tts' } };
       expect(await getProviders()).toEqual([expected]);
@@ -127,8 +182,13 @@ describe('redesign settings migration', () => {
     };
     data['ir-toolbar-position'] = 'bottom-left';
     expect(await getSettings()).toMatchObject({
-      ink: 'blue', highlightStyle: 'sentence', followAlong: false,
-      playerPosition: 'rail-left', playerOffset: 160, tuckWhilePlaying: true, iconClick: 'popup',
+      ink: 'blue',
+      highlightStyle: 'sentence',
+      followAlong: false,
+      playerPosition: 'rail-left',
+      playerOffset: 160,
+      tuckWhilePlaying: true,
+      iconClick: 'popup',
       playback: { defaultSpeed: 1.5, defaultVolume: 1, skipReferences: false },
     });
     expect(data['ir-settings']).not.toHaveProperty('themeColor');
@@ -138,17 +198,25 @@ describe('redesign settings migration', () => {
     expect(vi.mocked(chrome.storage.local.set).mock.calls.length).toBe(writes);
   });
 
-  it.each(['bottom-center', 'bottom-right', undefined])('maps old position %s to the right rail', async (position) => {
-    data['ir-settings'] = {};
-    data['ir-toolbar-position'] = position;
-    expect((await getSettings()).playerPosition).toBe('rail-right');
-  });
+  it.each(['bottom-center', 'bottom-right', undefined])(
+    'maps old position %s to the right rail',
+    async (position) => {
+      data['ir-settings'] = {};
+      data['ir-toolbar-position'] = position;
+      expect((await getSettings()).playerPosition).toBe('rail-right');
+    },
+  );
 
   it('keeps current preferences through export and import', async () => {
     const { normalizeSettings } = await import('./settings-model');
     const settings = normalizeSettings({
-      ink: 'mint', highlightStyle: 'underline', followAlong: false,
-      playerPosition: 'rail-left', playerOffset: 230, tuckWhilePlaying: false, iconClick: 'read',
+      ink: 'mint',
+      highlightStyle: 'underline',
+      followAlong: false,
+      playerPosition: 'rail-left',
+      playerOffset: 230,
+      tuckWhilePlaying: false,
+      iconClick: 'read',
     });
     const exported = JSON.parse(JSON.stringify({ version: 1, settings }));
     expect(normalizeSettings(exported.settings)).toEqual(settings);

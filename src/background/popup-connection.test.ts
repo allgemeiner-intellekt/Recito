@@ -1,6 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { connectPopup } from './popup-connection';
-import { playbackState } from './playback-state';
+import { connectPopup, playbackState } from './playback-state';
 
 it('pushes the current state on connect, pushes changes and stops on disconnect', () => {
   playbackState.reset();

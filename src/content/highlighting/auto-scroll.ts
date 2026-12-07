@@ -1,10 +1,7 @@
 const MANUAL_SCROLL_PAUSE_MS = 5000;
-
 let enabled = true;
 let paused = false;
 let pauseTimer: ReturnType<typeof setTimeout> | null = null;
-let boundOnWheel: (() => void) | null = null;
-let boundOnTouch: (() => void) | null = null;
 
 function onManualScroll(): void {
   if (!enabled) return;
@@ -16,56 +13,29 @@ function onManualScroll(): void {
   }, MANUAL_SCROLL_PAUSE_MS);
 }
 
-/**
- * Start listening for manual scroll events so we can pause auto-scroll.
- */
 export function initAutoScroll(): void {
-  if (pauseTimer !== null) {
-    clearTimeout(pauseTimer);
-    pauseTimer = null;
-  }
+  destroyAutoScroll();
   enabled = true;
-  paused = false;
-  boundOnWheel = onManualScroll;
-  boundOnTouch = onManualScroll;
-  window.addEventListener('wheel', boundOnWheel, { passive: true });
-  window.addEventListener('touchmove', boundOnTouch, { passive: true });
+  window.addEventListener('wheel', onManualScroll, { passive: true });
+  window.addEventListener('touchmove', onManualScroll, { passive: true });
 }
 
-/**
- * Smooth-scroll so the highlighted range is visible near the center of the viewport.
- */
-export function scrollToHighlight(range: Range): void {
-  if (!enabled || paused) return;
-  scrollToHighlightRect(range.getBoundingClientRect());
+export const scrollToHighlight = (range: Range): void => {
+  if (enabled && !paused) scrollToHighlightRect(range.getBoundingClientRect());
+};
+
+export function scrollToHighlightRect(
+  rect: Pick<DOMRect, 'top' | 'bottom' | 'height' | 'width'>,
+): void {
+  if (!enabled || paused || !rect || (rect.width === 0 && rect.height === 0)) return;
+  const h = window.innerHeight;
+  if (rect.top >= h * 0.2 && rect.bottom <= h * 0.8) return;
+  window.scrollTo({ top: window.scrollY + rect.top - h / 2 + rect.height / 2, behavior: 'smooth' });
 }
 
-export function scrollToHighlightRect(rect: Pick<DOMRect, 'top' | 'bottom' | 'height' | 'width'>): void {
-  if (!enabled || paused) return;
-  if (!rect || (rect.width === 0 && rect.height === 0)) return;
-
-  const viewportHeight = window.innerHeight;
-  // If already visible in the middle 60% of viewport, skip scroll
-  const topThreshold = viewportHeight * 0.2;
-  const bottomThreshold = viewportHeight * 0.8;
-  if (rect.top >= topThreshold && rect.bottom <= bottomThreshold) return;
-
-  const targetY = window.scrollY + rect.top - viewportHeight / 2 + rect.height / 2;
-  window.scrollTo({ top: targetY, behavior: 'smooth' });
-}
-
-/**
- * Remove event listeners and reset state.
- */
 export function destroyAutoScroll(): void {
-  if (boundOnWheel) {
-    window.removeEventListener('wheel', boundOnWheel);
-    boundOnWheel = null;
-  }
-  if (boundOnTouch) {
-    window.removeEventListener('touchmove', boundOnTouch);
-    boundOnTouch = null;
-  }
+  window.removeEventListener('wheel', onManualScroll);
+  window.removeEventListener('touchmove', onManualScroll);
   if (pauseTimer !== null) {
     clearTimeout(pauseTimer);
     pauseTimer = null;

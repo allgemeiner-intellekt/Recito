@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { customProvider } from './custom';
-import { buildOpenAICompatibleUrl } from './openai-compatible';
+import { buildOpenAICompatibleUrl, customProvider } from './openai-compatible';
 
 const config = {
   id: 'custom-1',

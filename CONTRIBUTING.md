@@ -8,7 +8,7 @@
 
 ## Adding a TTS provider
 
-Implement `TTSProvider` (`src/lib/types.ts`) in `src/providers/<name>.ts`, then register it in `src/providers/registry.ts`, `src/lib/provider-support.ts` and, if it supports speed, `PROVIDER_SPEED_RANGES` in `src/lib/constants.ts`. Services that speak the OpenAI `/audio/speech` format can reuse `synthesizeSpeech` in `src/providers/openai-compatible.ts`.
+Implement `TTSProvider` (`src/lib/types.ts`) in `src/providers/<name>.ts`, add its metadata (including `speedRange`) to `PROVIDER_LIST` in `src/lib/constants.ts`, and register it in `src/providers/registry.ts`. Services that speak the OpenAI `/audio/speech` format can reuse `synthesizeSpeech` in `src/providers/openai-compatible.ts`.
 
 ## WeRead browser fixture
 

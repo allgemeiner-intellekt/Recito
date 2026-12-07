@@ -6,86 +6,66 @@ import { Icon } from './Icon';
 
 export const SAMPLE_TEXT =
   'A voice sets a pace, and a pace is a kind of attention. Listen to the words while your eyes follow the sentence. This is your reading voice.';
+
 export function useVoiceSample() {
-  const [playing, setPlaying] = useState(false);
-  const [heard, setHeard] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [word, setWord] = useState(-1);
-  const [error, setError] = useState('');
-  const audio = useRef<HTMLAudioElement>();
-  const url = useRef<string>();
-  const request = useRef<AbortController>();
-  const stop = () => {
-    request.current?.abort();
-    audio.current?.pause();
-    if (url.current) URL.revokeObjectURL(url.current);
-    url.current = undefined;
-    audio.current = undefined;
-    setPlaying(false);
-    setBusy(false);
-    setWord(-1);
+  const [s, setS] = useState({ playing: false, heard: false, busy: false, word: -1, error: '' });
+  const ref = useRef<{ audio?: HTMLAudioElement; url?: string; req?: AbortController }>({});
+
+  const cleanup = () => {
+    ref.current.req?.abort();
+    ref.current.audio?.pause();
+    if (ref.current.url) URL.revokeObjectURL(ref.current.url);
+    ref.current = {};
   };
-  useEffect(
-    () => () => {
-      request.current?.abort();
-      audio.current?.pause();
-      if (url.current) URL.revokeObjectURL(url.current);
-    },
-    [],
-  );
+  const stop = () => {
+    cleanup();
+    setS((p) => ({ ...p, playing: false, busy: false, word: -1 }));
+  };
+  useEffect(() => cleanup, []);
+
   const play = async (config: ProviderConfig, voice: Voice) => {
     stop();
-    setError('');
-    setBusy(true);
-    const controller = new AbortController();
-    request.current = controller;
+    const req = new AbortController();
+    ref.current.req = req;
+    setS((p) => ({ ...p, error: '', busy: true }));
     try {
       const result = await getProvider(config.providerId).synthesize(SAMPLE_TEXT, voice, config, {
-        signal: controller.signal,
+        signal: req.signal,
       });
-      if (controller.signal.aborted) return;
-      url.current = URL.createObjectURL(
+      if (req.signal.aborted) return;
+      const url = URL.createObjectURL(
         new Blob([result.audioData], { type: 'audio/' + result.format }),
       );
-      const player = new Audio(url.current);
-      audio.current = player;
+      const audio = new Audio(url);
+      ref.current = { audio, url, req };
       const words = SAMPLE_TEXT.match(/\S+/g) ?? [];
       const totalChars = words.reduce((n, w) => n + w.length, 0);
-      player.ontimeupdate = () => {
-        if (result.wordTimings?.length)
-          setWord(
-            result.wordTimings.findIndex(
-              (t) => player.currentTime >= t.startTime && player.currentTime < t.endTime,
-            ),
-          );
-        else {
-          let target = (player.currentTime / player.duration) * totalChars;
-          setWord(
-            words.findIndex((w) => {
-              target -= w.length;
-              return target <= 0;
-            }),
-          );
-        }
+      audio.ontimeupdate = () => {
+        const word = result.wordTimings?.length
+          ? result.wordTimings.findIndex(
+              (t) => audio.currentTime >= t.startTime && audio.currentTime < t.endTime,
+            )
+          : (() => {
+              let left = (audio.currentTime / audio.duration) * totalChars;
+              return words.findIndex((w) => (left -= w.length) <= 0);
+            })();
+        setS((p) => ({ ...p, word }));
       };
-      player.onended = stop;
-      player.onerror = () => {
+      audio.onended = stop;
+      audio.onerror = () => {
         stop();
-        setError("Couldn't play the sample audio. Try again.");
+        setS((p) => ({ ...p, error: "Couldn't play the sample audio. Try again." }));
       };
-      await player.play();
-      if (!controller.signal.aborted) {
-        setPlaying(true);
-        setHeard(true);
-      }
+      await audio.play();
+      if (!req.signal.aborted) setS((p) => ({ ...p, playing: true, heard: true, busy: false }));
     } catch (e) {
-      if (!controller.signal.aborted) setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      if (!controller.signal.aborted) setBusy(false);
+      if (!req.signal.aborted)
+        setS((p) => ({ ...p, busy: false, error: e instanceof Error ? e.message : String(e) }));
     }
   };
-  return { play, stop, playing, busy, heard, word, error };
+  return { ...s, play, stop };
 }
+
 export function VoiceGrid({
   config,
   selected,
@@ -102,12 +82,11 @@ export function VoiceGrid({
     <>
       {loading && <p role="status">Loading voices…</p>}
       {error && (
-        <p role="alert" className="error-text">
+        <p role="alert" className="err">
           {error}
         </p>
       )}
-      {config &&
-        config.providerId === 'mimo' &&
+      {config?.providerId === 'mimo' &&
         selected &&
         voices.length > 0 &&
         !voices.some((v) => v.id === selected) && (
@@ -115,43 +94,42 @@ export function VoiceGrid({
             Your saved MiMo voice is no longer listed. Choose a voice before playing.
           </p>
         )}
-      <div className="voices" role="radiogroup" aria-label="Reading voice">
-        {voices.map((v) => (
-          <label className="voice" key={v.id}>
-            <input
-              type="radio"
-              name="reading-voice"
-              checked={(selected ?? voices[0]?.id) === v.id}
-              value={v.id}
-              onChange={() => onSelect(v.id)}
-            />
-            <div className="t">
-              <b>{v.name}</b>
-              {v.language && <small>{v.language}</small>}
-            </div>
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label={
-                sampleId === v.id && sample.playing
-                  ? `Stop ${v.name} sample`
-                  : `Hear ${v.name} sample`
-              }
-              disabled={sample.busy}
-              onClick={(e) => {
-                e.preventDefault();
-                setSampleId(v.id);
-                if (sample.playing && sampleId === v.id) sample.stop();
-                else if (config) void sample.play(config, v);
-              }}
-            >
-              <Icon name={sampleId === v.id && sample.playing ? 'pause' : 'play'} size={16} />
-            </button>
-          </label>
-        ))}
+      <div className="grid-2" role="radiogroup" aria-label="Reading voice">
+        {voices.map((v) => {
+          const active = sampleId === v.id && sample.playing;
+          return (
+            <label className="rcard voice" key={v.id}>
+              <input
+                type="radio"
+                name="reading-voice"
+                checked={(selected ?? voices[0]?.id) === v.id}
+                value={v.id}
+                onChange={() => onSelect(v.id)}
+              />
+              <div className="t">
+                <b>{v.name}</b>
+                {v.language && <small>{v.language}</small>}
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label={active ? `Stop ${v.name} sample` : `Hear ${v.name} sample`}
+                disabled={sample.busy}
+                onClick={(e) => {
+                  e.preventDefault();
+                  setSampleId(v.id);
+                  if (active) sample.stop();
+                  else if (config) void sample.play(config, v);
+                }}
+              >
+                <Icon name={active ? 'pause' : 'play'} size={16} />
+              </button>
+            </label>
+          );
+        })}
       </div>
       {sample.error && (
-        <p role="alert" className="error-text">
+        <p role="alert" className="err">
           {sample.error}
         </p>
       )}

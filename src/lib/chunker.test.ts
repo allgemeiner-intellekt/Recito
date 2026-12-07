@@ -5,11 +5,7 @@ describe('chunkText', () => {
   it('keeps short sentences as independent playback segments', () => {
     expect(
       chunkText('Hi there. Ok. This is the third sentence.').map((chunk) => chunk.text),
-    ).toEqual([
-      'Hi there.',
-      'Ok.',
-      'This is the third sentence.',
-    ]);
+    ).toEqual(['Hi there.', 'Ok.', 'This is the third sentence.']);
   });
 
   it('splits very long sentences at clause boundaries', () => {
@@ -35,7 +31,10 @@ describe('chunkBlocks', () => {
   });
 
   it('never merges blocks and never splits headings', () => {
-    const chunks = chunkBlocks([block('1. A Title. With dots', true), block('One. Two.', false, 500)]);
+    const chunks = chunkBlocks([
+      block('1. A Title. With dots', true),
+      block('One. Two.', false, 500),
+    ]);
     expect(chunks.map((c) => c.text)).toEqual(['1. A Title. With dots', 'One.', 'Two.']);
     expect(chunks.map((c) => c.index)).toEqual([0, 1, 2]);
   });
@@ -53,4 +52,3 @@ describe('chunkBlocks', () => {
     }
   });
 });
-

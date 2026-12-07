@@ -1,340 +1,213 @@
-import type { TextMapResult, TextNodeEntry, ResolvedHighlightSettings } from '@shared/types';
-import { buildTextNodeMap } from '../extraction/dom-mapper';
-import { createRangeFromOffsets } from './utils';
-import {
-  injectHighlightStyles,
-  updateHighlightStyles,
-  removeHighlightStyles,
-  isDarkPage,
-  overlayColors,
-} from './styles';
+import type {
+  TextChunk,
+  TextMapResult,
+  TextNodeEntry,
+  ResolvedHighlightSettings,
+} from '@shared/types';
+import { buildTextNodeMap } from '../extraction/blocks';
 import { MarkerOverlay } from './marker-overlay';
 import { scrollToHighlight } from './auto-scroll';
 
-/**
- * Manages word and sentence highlighting on the page.
- *
- * The word marker and sentence band are painted by MarkerOverlay (rounded,
- * gliding shapes). The CSS Custom Highlight API still holds the current ranges
- * and natively paints the underline style and scrub hover; without it, those
- * fall back to wrapping text in <mark> elements.
- */
+const STYLE_ID = 'ir-highlight-styles';
+const cssFor = (s: ResolvedHighlightSettings) =>
+  `::highlight(ir-word){text-decoration:${s.style === 'underline' ? `underline solid ${s.wordColor}` : 'none'};text-decoration-thickness:3px}` +
+  '::highlight(ir-scrub-hover){background-color:rgba(0,0,0,.06)}html.ir-scrub-active{cursor:pointer}';
+
+export function createRangeFromOffsets(
+  entries: TextNodeEntry[],
+  start: number,
+  end: number,
+): Range | null {
+  if (!entries.length || start >= end) return null;
+  let sn: Text | null = null;
+  let en: Text | null = null;
+  let sl = 0;
+  let el = 0;
+  for (const e of entries) {
+    if (!sn && start < e.globalEnd) {
+      sn = e.node;
+      sl = start - e.globalStart;
+    }
+    if (end <= e.globalEnd) {
+      en = e.node;
+      el = end - e.globalStart;
+      break;
+    }
+  }
+  if (!sn || !en) return null;
+  try {
+    const r = document.createRange();
+    r.setStart(sn, Math.max(0, sl));
+    r.setEnd(en, Math.min(el, en.length));
+    return r;
+  } catch {
+    return null;
+  }
+}
+
+export function chunkSpans(
+  chunk: TextChunk,
+  fullText: string,
+  start = 0,
+  end = chunk.text.length,
+): [number, number][] {
+  const offs = chunk.domOffsets;
+  if (!offs?.length) return [[chunk.startOffset + start, chunk.startOffset + end]];
+  const from = Math.max(0, Math.min(start, offs.length - 1));
+  const to = Math.max(from + 1, Math.min(end, offs.length));
+  const spans: [number, number][] = [];
+  let s = offs[from];
+  let prev = s;
+  for (let i = from + 1; i < to; i++) {
+    const off = offs[i];
+    if (off > prev + 1 && /\S/.test(fullText.slice(prev + 1, off))) {
+      spans.push([s, prev + 1]);
+      s = off;
+    }
+    prev = Math.max(prev, off);
+  }
+  spans.push([s, prev + 1]);
+  return spans;
+}
+
 export class HighlightManager {
   private lastRange: Range | null = null;
   private textMap: TextMapResult | null = null;
   private styleEl: HTMLStyleElement | null = null;
-  private wordHighlight: Highlight | null = null;
-  private sentenceHighlight: Highlight | null = null;
-  private scrubHoverHighlight: Highlight | null = null;
-  private settings: ResolvedHighlightSettings;
-  private useNativeHighlight: boolean;
-  private markElements: HTMLElement[] = [];
+  private hls: { word?: Highlight; sent?: Highlight; scrub?: Highlight } = {};
   private overlay: MarkerOverlay | null = null;
-  private darkPage = false;
+  private dark = false;
 
-  constructor(settings: ResolvedHighlightSettings) {
-    this.settings = settings;
-    this.useNativeHighlight = typeof CSS !== 'undefined' && 'highlights' in CSS;
-  }
+  constructor(private settings: ResolvedHighlightSettings) {}
 
-  /**
-   * Use (or build) the text-node map for the source element and inject styles.
-   * Pass the map the chunk offsets were computed against so both agree.
-   */
-  init(sourceElement: Element, textMap?: TextMapResult): void {
-    this.textMap = textMap ?? buildTextNodeMap(sourceElement);
-    this.styleEl = injectHighlightStyles(this.settings);
-    this.darkPage = isDarkPage();
-    this.overlay = new MarkerOverlay(this.darkPage);
-    this.applyOverlayColors();
-
-    if (this.useNativeHighlight) {
-      this.wordHighlight = new Highlight();
-      this.wordHighlight.priority = 2;
-      this.sentenceHighlight = new Highlight();
-      this.sentenceHighlight.priority = 0;
-      this.scrubHoverHighlight = new Highlight();
-      this.scrubHoverHighlight.priority = 1;
-      CSS.highlights.set('ir-word', this.wordHighlight);
-      CSS.highlights.set('ir-sentence', this.sentenceHighlight);
-      CSS.highlights.set('ir-scrub-hover', this.scrubHoverHighlight);
+  init(source: Element, textMap?: TextMapResult) {
+    this.textMap = textMap ?? buildTextNodeMap(source);
+    document.getElementById(STYLE_ID)?.remove();
+    this.styleEl = Object.assign(document.createElement('style'), {
+      id: STYLE_ID,
+      textContent: cssFor(this.settings),
+    });
+    document.head.appendChild(this.styleEl);
+    const rgb = getComputedStyle(document.body).color.match(/\d+/g)?.map(Number);
+    this.dark = !!rgb && rgb[0] * 0.2126 + rgb[1] * 0.7152 + rgb[2] * 0.0722 > 160;
+    this.overlay = new MarkerOverlay(this.dark);
+    this.applyColors();
+    if (typeof CSS !== 'undefined' && 'highlights' in CSS) {
+      const reg = (name: string, p: number) => {
+        const h = new Highlight();
+        h.priority = p;
+        CSS.highlights.set(name, h);
+        return h;
+      };
+      this.hls = {
+        word: reg('ir-word', 2),
+        sent: reg('ir-sentence', 0),
+        scrub: reg('ir-scrub-hover', 1),
+      };
     }
   }
 
-  /**
-   * Highlight a single word by character offsets.
-   */
-  highlightWord(charStart: number, charEnd: number): void {
+  highlightWord(start: number, end: number) {
     if (!this.textMap) return;
+    const range = createRangeFromOffsets(this.textMap.entries, start, end);
     if (!this.settings.wordEnabled) {
-      const range = createRangeFromOffsets(this.textMap.entries, charStart, charEnd);
       if (range && this.settings.autoScroll) scrollToHighlight(range);
       return;
     }
-
-    // Keep the overlay marker in place so it glides to the new word.
-    this.clearNativeWord();
-
-    const range = createRangeFromOffsets(this.textMap.entries, charStart, charEnd);
-    if (!range) {
-      this.overlay?.setWord(null);
-      return;
-    }
-
-    const underline = this.settings.style === 'underline';
-    if (this.useNativeHighlight && this.wordHighlight) {
-      this.wordHighlight.add(range);
-    } else if (underline) {
-      this.applyMarkFallback(range, 'ir-word-mark');
-    }
-    this.overlay?.setWord(underline ? null : range);
-
-    if (this.settings.autoScroll) {
-      scrollToHighlight(range);
-    }
+    this.hls.word?.clear();
+    if (!range) return this.overlay?.setWord(null);
+    this.hls.word?.add(range);
+    this.overlay?.setWord(this.settings.style === 'underline' ? null : range);
+    if (this.settings.autoScroll) scrollToHighlight(range);
   }
 
-  /**
-   * Highlight a sentence by character offsets.
-   */
-  highlightSentence(charStart: number, charEnd: number): void {
-    this.highlightSentenceSpans([[charStart, charEnd]]);
-  }
-
-  /** Highlight a sentence made of several DOM spans (it skips unspoken content). */
-  highlightSentenceSpans(spans: [number, number][]): void {
+  highlightSentenceSpans(spans: [number, number][]) {
     if (!this.textMap || !this.settings.sentenceEnabled) return;
-
-    this.clearSentenceHighlight();
-
+    this.hls.sent?.clear();
     const ranges = this.rangesFor(spans);
-    if (ranges.length === 0) return;
-
-    this.lastRange = ranges[0];
-    for (const range of ranges) this.sentenceHighlight?.add(range);
     this.overlay?.setSentence(ranges);
+    if (!ranges.length) return;
+    this.lastRange = ranges[0];
+    ranges.forEach((r) => this.hls.sent?.add(r));
   }
 
-  private rangesFor(spans: [number, number][]): Range[] {
-    if (!this.textMap) return [];
-    const ranges: Range[] = [];
-    for (const [start, end] of spans) {
-      const range = createRangeFromOffsets(this.textMap.entries, start, end);
-      if (range) ranges.push(range);
-    }
-    return ranges;
+  private rangesFor(spans: [number, number][]) {
+    return this.textMap
+      ? spans
+          .map(([s, e]) => createRangeFromOffsets(this.textMap!.entries, s, e))
+          .filter((r): r is Range => !!r)
+      : [];
   }
 
-  clearWordHighlight(): void {
-    this.clearNativeWord();
-    this.overlay?.setWord(null);
+  highlightScrubHover(spans: [number, number][]) {
+    this.hls.scrub?.clear();
+    this.rangesFor(spans).forEach((r) => this.hls.scrub?.add(r));
   }
 
-  private clearNativeWord(): void {
-    if (this.useNativeHighlight && this.wordHighlight) {
-      this.wordHighlight.clear();
-    } else {
-      this.removeMarksByClass('ir-word-mark');
-    }
+  clearScrubHover() {
+    this.hls.scrub?.clear();
   }
 
-  clearSentenceHighlight(): void {
-    this.sentenceHighlight?.clear();
-    this.overlay?.setSentence([]);
-  }
+  getEntries = () => this.textMap?.entries ?? [];
+  getFullText = () => this.textMap?.text ?? '';
 
-  /**
-   * Highlight a sentence/chunk for the scrub hover effect.
-   */
-  highlightScrubHover(spans: [number, number][]): void {
-    if (!this.textMap) return;
-
-    this.clearScrubHover();
-
-    for (const range of this.rangesFor(spans)) {
-      if (this.useNativeHighlight && this.scrubHoverHighlight) {
-        this.scrubHoverHighlight.add(range);
-      } else {
-        this.applyMarkFallback(range, 'ir-scrub-hover-mark');
-      }
-    }
-  }
-
-  clearScrubHover(): void {
-    if (this.useNativeHighlight && this.scrubHoverHighlight) {
-      this.scrubHoverHighlight.clear();
-    } else {
-      this.removeMarksByClass('ir-scrub-hover-mark');
-    }
-  }
-
-  /**
-   * Return the text node entries for external offset mapping.
-   */
-  getEntries(): TextNodeEntry[] {
-    return this.textMap?.entries ?? [];
-  }
-
-  /**
-   * Return the concatenated plain text from the DOM text node map.
-   */
-  getFullText(): string {
-    if (!this.textMap) return '';
-    return this.textMap.text;
-  }
-
-  isReadingVisible(): boolean {
+  isReadingVisible() {
     const rect = this.lastRange?.getBoundingClientRect();
     return !rect || (rect.top >= 0 && rect.bottom <= window.innerHeight);
   }
 
-  returnToReading(): void {
-    const range = this.lastRange;
-    if (!range) return;
-    const rect = range.getBoundingClientRect();
-    for (
-      let parent = range.startContainer.parentElement;
-      parent && parent !== document.body;
-      parent = parent.parentElement
-    ) {
-      if (
-        parent.scrollHeight > parent.clientHeight &&
-        /auto|scroll/.test(getComputedStyle(parent).overflowY)
-      ) {
-        const box = parent.getBoundingClientRect();
-        parent.scrollBy({
-          top: rect.top + rect.height / 2 - box.top - parent.clientHeight / 2,
-          behavior: 'auto',
+  returnToReading() {
+    const r = this.lastRange;
+    if (!r) return;
+    const rect = r.getBoundingClientRect();
+    for (let p = r.startContainer.parentElement; p && p !== document.body; p = p.parentElement) {
+      if (p.scrollHeight > p.clientHeight && /auto|scroll/.test(getComputedStyle(p).overflowY)) {
+        return p.scrollBy({
+          top: rect.top + rect.height / 2 - p.getBoundingClientRect().top - p.clientHeight / 2,
         });
-        return;
       }
     }
-    window.scrollBy({ top: rect.top + rect.height / 2 - window.innerHeight / 2, behavior: 'auto' });
+    window.scrollBy({ top: rect.top + rect.height / 2 - window.innerHeight / 2 });
   }
 
-  clearAll(): void {
-    this.clearWordHighlight();
-    this.clearSentenceHighlight();
-    this.clearScrubHover();
+  clearAll() {
+    Object.values(this.hls).forEach((h) => h?.clear());
+    this.overlay?.setWord(null);
+    this.overlay?.setSentence([]);
   }
 
-  updateColors(settings: ResolvedHighlightSettings): void {
+  updateColors(settings: ResolvedHighlightSettings) {
     this.clearAll();
     this.settings = settings;
-    if (this.styleEl) {
-      updateHighlightStyles(this.styleEl, settings);
-    }
-    this.applyOverlayColors();
+    if (this.styleEl) this.styleEl.textContent = cssFor(settings);
+    this.applyColors();
   }
 
-  private applyOverlayColors(): void {
-    const colors = overlayColors(this.settings, this.darkPage);
-    this.overlay?.setColors(colors.word, colors.sentence);
+  private applyColors() {
+    const alpha =
+      this.settings.style === 'sentence'
+        ? this.dark
+          ? '0.36'
+          : '0.34'
+        : this.dark
+          ? '0.24'
+          : '0.2';
+    this.overlay?.setColors(
+      this.dark ? this.settings.wordColor.replace(/0\.7\)$/, '0.55)') : this.settings.wordColor,
+      this.settings.sentenceColor.replace(/0\.2\)$/, `${alpha})`),
+    );
   }
 
-  destroy(): void {
+  destroy() {
     this.clearAll();
-
-    if (this.useNativeHighlight) {
-      CSS.highlights.delete('ir-word');
-      CSS.highlights.delete('ir-sentence');
-      CSS.highlights.delete('ir-scrub-hover');
+    if (typeof CSS !== 'undefined' && 'highlights' in CSS) {
+      ['ir-word', 'ir-sentence', 'ir-scrub-hover'].forEach((k) => CSS.highlights.delete(k));
     }
-
-    this.wordHighlight = null;
-    this.sentenceHighlight = null;
-    this.scrubHoverHighlight = null;
+    this.hls = {};
     this.textMap = null;
     this.overlay?.destroy();
     this.overlay = null;
-
-    if (this.styleEl) {
-      removeHighlightStyles(this.styleEl);
-      this.styleEl = null;
-    }
-  }
-
-  // --- Fallback: wrap range content in <mark> elements ---
-
-  private applyMarkFallback(range: Range, className: string): void {
-    // Use surroundContents for simple same-node ranges,
-    // otherwise use extractContents/insertNode approach.
-    try {
-      if (range.startContainer === range.endContainer) {
-        const mark = document.createElement('mark');
-        mark.className = className;
-        range.surroundContents(mark);
-        this.markElements.push(mark);
-      } else {
-        // For cross-node ranges, highlight each text node individually
-        this.highlightRangeNodes(range, className);
-      }
-    } catch {
-      // surroundContents can throw if the range partially selects a non-text node
-      this.highlightRangeNodes(range, className);
-    }
-  }
-
-  private highlightRangeNodes(range: Range, className: string): void {
-    if (!this.textMap) return;
-
-    // Collect text nodes within the range
-    const textNodes: Text[] = [];
-    const walker = document.createTreeWalker(range.commonAncestorContainer, NodeFilter.SHOW_TEXT);
-
-    let node: Text | null;
-    while ((node = walker.nextNode() as Text | null)) {
-      if (range.intersectsNode(node)) {
-        textNodes.push(node);
-      }
-    }
-
-    for (const textNode of textNodes) {
-      const nodeRange = document.createRange();
-
-      if (textNode === range.startContainer) {
-        nodeRange.setStart(textNode, range.startOffset);
-      } else {
-        nodeRange.setStart(textNode, 0);
-      }
-
-      if (textNode === range.endContainer) {
-        nodeRange.setEnd(textNode, range.endOffset);
-      } else {
-        nodeRange.setEnd(textNode, textNode.length);
-      }
-
-      if (nodeRange.toString().length === 0) continue;
-
-      const mark = document.createElement('mark');
-      mark.className = className;
-      try {
-        nodeRange.surroundContents(mark);
-        this.markElements.push(mark);
-      } catch {
-        // Skip nodes that can't be wrapped
-      }
-    }
-  }
-
-  private removeMarksByClass(className: string): void {
-    const toRemove: HTMLElement[] = [];
-    this.markElements = this.markElements.filter((mark) => {
-      if (mark.classList.contains(className)) {
-        toRemove.push(mark);
-        return false;
-      }
-      return true;
-    });
-
-    for (const mark of toRemove) {
-      const parent = mark.parentNode;
-      if (!parent) continue;
-      while (mark.firstChild) {
-        parent.insertBefore(mark.firstChild, mark);
-      }
-      parent.removeChild(mark);
-      parent.normalize(); // merge adjacent text nodes
-    }
+    this.styleEl?.remove();
+    this.styleEl = null;
   }
 }

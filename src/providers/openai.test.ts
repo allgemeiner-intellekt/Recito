@@ -73,7 +73,9 @@ const flush = () => new Promise((r) => setTimeout(r, 0));
 
 function mockMint(status = 200) {
   const fetchMock = vi.fn().mockResolvedValue(
-    new Response(JSON.stringify(status === 200 ? { value: 'ek_test' } : { error: {} }), { status }),
+    new Response(JSON.stringify(status === 200 ? { value: 'ek_test' } : { error: {} }), {
+      status,
+    }),
   );
   vi.stubGlobal('fetch', fetchMock);
   return fetchMock;
@@ -92,7 +94,12 @@ afterEach(() => {
 describe('OpenAI Realtime synthesis', () => {
   it('mints a client secret and authenticates the socket with it', async () => {
     const fetchMock = mockMint();
-    const result = openaiProvider.synthesize('Hello there.', { id: 'marin', name: 'Marin' }, config, { speed: 1.25 });
+    const result = openaiProvider.synthesize(
+      'Hello there.',
+      { id: 'marin', name: 'Marin' },
+      config,
+      { speed: 1.25 },
+    );
     await flush();
     await flush();
 
@@ -103,7 +110,9 @@ describe('OpenAI Realtime synthesis', () => {
     expect(body.session).toMatchObject({
       model: 'gpt-realtime-2.1-mini',
       output_modalities: ['audio'],
-      audio: { output: { voice: 'marin', speed: 1.25, format: { type: 'audio/pcm', rate: 24000 } } },
+      audio: {
+        output: { voice: 'marin', speed: 1.25, format: { type: 'audio/pcm', rate: 24000 } },
+      },
     });
 
     const ws = FakeWebSocket.instances[0];
@@ -151,7 +160,10 @@ describe('OpenAI Realtime synthesis', () => {
     await flush();
     const ws = FakeWebSocket.instances[0];
     const create = ws.lastCreate();
-    ws.emit({ type: 'response.created', response: { id: 'resp_x', metadata: create.response.metadata } });
+    ws.emit({
+      type: 'response.created',
+      response: { id: 'resp_x', metadata: create.response.metadata },
+    });
 
     controller.abort();
     await expect(result).rejects.toMatchObject({ name: 'AbortError' });
@@ -183,7 +195,11 @@ describe('OpenAI Realtime synthesis', () => {
     const ws = FakeWebSocket.instances[0];
     ws.emit({
       type: 'error',
-      error: { message: 'Too many requests', code: 'rate_limit_exceeded', event_id: ws.lastCreate().event_id },
+      error: {
+        message: 'Too many requests',
+        code: 'rate_limit_exceeded',
+        event_id: ws.lastCreate().event_id,
+      },
     });
     await expect(result).rejects.toMatchObject({ status: 429, retryable: true });
   });
@@ -198,7 +214,10 @@ describe('OpenAI legacy speech endpoint', () => {
     const result = await openaiProvider.synthesize('Hi.', { id: 'nova', name: 'Nova' }, legacy);
 
     expect(fetchMock.mock.calls[0][0]).toBe('https://speech.example.com/v1/audio/speech');
-    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({ model: 'tts-1', voice: 'nova' });
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({
+      model: 'tts-1',
+      voice: 'nova',
+    });
     expect(result.format).toBe('mp3');
     expect(openaiProvider.resolveVoiceId!('nova', legacy)).toBe('nova');
     expect(FakeWebSocket.instances).toHaveLength(0);
